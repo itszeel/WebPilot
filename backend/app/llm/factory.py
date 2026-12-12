@@ -22,7 +22,7 @@ class LLMClientFactory:
             raise ValueError(f"Unsupported LLM provider in config.json: {provider}")
 
         api_key = self._settings.env.google_api_key.strip()
-        if not api_key:
+        if not api_key or api_key == "your_gemini_api_key_here":
             raise RuntimeError("GOOGLE_API_KEY is required when LLM healing or mapping is invoked")
 
         chat = ChatGoogleGenerativeAI(

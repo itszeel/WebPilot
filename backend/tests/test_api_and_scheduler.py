@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from cryptography.fernet import Fernet
+from httpx import ASGITransport, AsyncClient
+
+from app.automation.scheduler import WorkflowScheduler
+from app.config import AppSettings
+from app.db.models import Workflow, WorkflowRun
+from app.main import create_app
+
+
+def _test_settings(tmp_path: Path) -> AppSettings:
+    settings = AppSettings()
+    settings.env.database_url = f"sqlite+aiosqlite:///{tmp_path / 'api_test.db'}"
+    settings.env.webpilot_secret_key = Fernet.generate_key().decode("utf-8")
+    settings.artifacts_dir = tmp_path / "artifacts"
+    settings.scheduler.enabled = False
+    settings.automation.headless = True
+    return settings
+
+
+@pytest.mark.asyncio
+async def test_api_endpoints_secrets_validation_and_scheduler(tmp_path: Path) -> None:
+    settings = _test_settings(tmp_path)
+    app = create_app(settings=settings, launch_browser=False)
+
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            health = await client.get("/api/health")
+            assert health.status_code == 200
+            assert health.json()["status"] == "ok"
+
+            cfg_resp = await client.get("/api/config")
+            assert cfg_resp.status_code == 200
+            cfg_body = cfg_resp.json()
+            assert cfg_body["self_healing"]["max_step_repairs"] == 2
+            assert "google_api_key" not in str(cfg_body).lower()
+            assert "webpilot_secret_key" not in str(cfg_body).lower()
+
+            # Secrets never return plaintext
+            sec_create = await client.post(
+                "/api/secrets",
+                json={"name": "demo_pass", "value": "top-secret-123"},
+            )
+            assert sec_create.status_code == 201
+            sec_list = await client.get("/api/secrets")
+            assert sec_list.status_code == 200
+            assert "top-secret-123" not in sec_list.text
+
+            # Invalid cron fails with 422
+            bad_wf = await client.post(
+                "/api/workflows",
+                json={
+                    "name": "Bad Cron",
+                    "target_url": "http://localhost:5174",
+                    "schedule_cron": "not-a-cron",
+                    "schedule_enabled": True,
+                    "steps": [],
+                },
+            )
+            assert bad_wf.status_code == 422
+
+            # Valid workflow creation
+            good_wf = await client.post(
+                "/api/workflows",
+                json={
+                    "name": "Valid Flow",
+                    "target_url": "http://localhost:5174",
+                    "schedule_cron": "*/5 * * * *",
+                    "schedule_enabled": False,
+                    "steps": [
+                        {
+                            "step_order": 1,
+                            "name": "Open",
+                            "action_type": "goto",
+                            "locator_chain": [],
+                            "input_template": "http://localhost:5174",
+                        }
+                    ],
+                },
+            )
+            assert good_wf.status_code == 201
+
+            # Path traversal blocked on artifact endpoint
+            trav = await client.get("/api/workflows/runs/1/artifacts/%2e%2e%2f%2e%2e%2f.env")
+            assert trav.status_code in {403, 404}
+
+            # Seeded profiles exist and autofill/map resolves fuzzy fields
+            profs = await client.get("/api/profiles")
+            assert profs.status_code == 200
+            acme = next(p for p in profs.json() if "Acme" in p["name"])
+            prof_id = acme["id"]
+
+            map_resp = await client.post(
+                "/api/autofill/map",
+                json={
+                    "profile_id": prof_id,
+                    "page_url": "http://localhost:5174",
+                    "page_title": "Portal",
+                    "fields": [
+                        {"field_id": "f1", "name": "company_name", "label": "Company Name"},
+                        {"field_id": "f2", "name": "contact_email", "label": "Contact Email"},
+                    ],
+                },
+            )
+            assert map_resp.status_code == 200
+            assert map_resp.json()["fuzzy_matched_count"] == 2
+            assert map_resp.json()["tokens_used"] == 0
+
+            # Scheduler skips workflows with active RUNNING/WAITING_HUMAN runs
+            triggered: list[int] = []
+
+            async def _fake_trigger(workflow_id: int, trigger_type: str = "scheduled") -> int:
+                triggered.append(workflow_id)
+                return 999
+
+            session_factory = app.state.session_factory
+            async with session_factory() as s:
+                wf = Workflow(
+                    name="Scheduled Flow",
+                    target_url="http://localhost:5174",
+                    schedule_cron="* * * * *",
+                    schedule_enabled=True,
+                )
+                s.add(wf)
+                await s.flush()
+                s.add(WorkflowRun(workflow_id=wf.id, status="WAITING_HUMAN"))
+                await s.commit()
+                active_wf_id = wf.id
+
+            scheduler = WorkflowScheduler(session_factory, _fake_trigger, poll_interval_sec=15)
+            await scheduler.tick(now=datetime.now(UTC) + timedelta(minutes=2))
+            assert active_wf_id not in triggered
