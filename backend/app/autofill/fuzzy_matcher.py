@@ -31,14 +31,19 @@ _ALIASES: dict[str, str] = {
     "companyname": "company_name",
     "organization": "company_name",
     "orgname": "company_name",
+    "organizationlegalname": "company_name",
+    "billingcontactemail": "contact_email",
     "invno": "invoice_number",
     "invoiceno": "invoice_number",
     "invoicenumber": "invoice_number",
     "invoicedate": "invoice_date",
+    "statementdate": "invoice_date",
     "taxid": "tax_id",
+    "federaltaxidein": "tax_id",
     "ein": "tax_id",
     "vat": "tax_id",
     "vendortier": "vendor_tier",
+    "notes": "notes",
 }
 
 

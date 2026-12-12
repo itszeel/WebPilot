@@ -1,7 +1,7 @@
 import type { FormField } from '@webpilot/shared'
 
 const FIELD_SELECTOR =
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="file"]), textarea, select, [role="combobox"], [contenteditable="true"]'
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="file"]):not([type="reset"]):not([type="image"]), textarea, select, [role="combobox"], [contenteditable="true"]'
 
 const elementMap = new Map<string, HTMLElement>()
 
@@ -10,10 +10,21 @@ export function getRegisteredElement(fieldId: string): HTMLElement | undefined {
 }
 
 function isVisible(el: HTMLElement): boolean {
+  if (el.closest('[inert], [aria-hidden="true"]')) return false
   const style = window.getComputedStyle(el)
   if (style.display === 'none' || style.visibility === 'hidden') return false
+  if (el.matches(':disabled')) return false
   const rect = el.getBoundingClientRect()
   return rect.width > 0 && rect.height > 0
+}
+
+function isExtensionOverlayHost(el: HTMLElement): boolean {
+  const tag = el.tagName.toLowerCase()
+  if (tag === 'vite-error-overlay') return true
+  if (el.hasAttribute('data-vite-dev-id')) return true
+  const style = window.getComputedStyle(el)
+  const z = Number.parseInt(style.zIndex || '0', 10)
+  return style.position === 'fixed' && !Number.isNaN(z) && z >= 9999 && !el.closest('[role="dialog"]')
 }
 
 function walkControls(root: Document | ShadowRoot, out: HTMLElement[]): void {
@@ -21,7 +32,7 @@ function walkControls(root: Document | ShadowRoot, out: HTMLElement[]): void {
     if (isVisible(el)) out.push(el)
   })
   root.querySelectorAll<HTMLElement>('*').forEach((el) => {
-    if (el.shadowRoot) {
+    if (el.shadowRoot && !isExtensionOverlayHost(el)) {
       walkControls(el.shadowRoot, out)
     }
   })
@@ -72,33 +83,54 @@ function resolveOptions(el: HTMLElement): string[] {
 
 export function inspectActiveForm(): FormField[] {
   elementMap.clear()
-  const elements: HTMLElement[] = []
-  walkControls(document, elements)
+  const rawElements: HTMLElement[] = []
+  walkControls(document, rawElements)
 
-  return elements.map((el, index) => {
-    const fieldId = `wp_field_${index + 1}`
+  const out: FormField[] = []
+  let index = 0
+  for (const el of rawElements) {
+    const name = el.getAttribute('name') || ''
+    const id = el.getAttribute('id') || ''
+    const label = resolveLabel(el)
+    const placeholder = el.getAttribute('placeholder') || ''
+    const ariaLabel = el.getAttribute('aria-label') || ''
+    const testId = el.getAttribute('data-testid') || ''
+
+    // Skip anonymous controls injected without any form/semantic identity
+    if (!name && !id && !label && !placeholder && !ariaLabel && !testId) {
+      continue
+    }
+
+    index += 1
+    const fieldId = `wp_field_${index}`
     elementMap.set(fieldId, el)
 
     const inputEl = el as HTMLInputElement
     const currentValuePresent =
-      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement
         ? Boolean(el.value)
         : Boolean(el.textContent?.trim())
 
-    return {
+    out.push({
       field_id: fieldId,
       tag: el.tagName.toLowerCase(),
-      input_type: el.getAttribute('role') === 'combobox' ? 'combobox' : inputEl.type || el.tagName.toLowerCase(),
-      name: el.getAttribute('name') || '',
-      id: el.getAttribute('id') || '',
-      label: resolveLabel(el),
-      placeholder: el.getAttribute('placeholder') || '',
-      aria_label: el.getAttribute('aria-label') || '',
+      input_type:
+        el.getAttribute('role') === 'combobox'
+          ? 'combobox'
+          : inputEl.type || el.tagName.toLowerCase(),
+      name,
+      id,
+      label,
+      placeholder,
+      aria_label: ariaLabel,
       section_heading: resolveSectionHeading(el),
       current_value_present: currentValuePresent,
       options: resolveOptions(el),
-    }
-  })
+    })
+  }
+  return out
 }
 
 export function observeStepChanges(onStepChanged: () => void): () => void {

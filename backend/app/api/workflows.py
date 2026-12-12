@@ -155,6 +155,18 @@ async def toggle_workflow_schedule(
     return await _load_workflow(db, wf.id)
 
 
+@router.post("/{workflow_id}/reset-cache", response_model=WorkflowOut)
+async def reset_workflow_healed_cache(
+    workflow_id: int, db: AsyncSession = Depends(get_db)
+) -> Workflow:
+    wf = await _load_workflow(db, workflow_id)
+    for step in wf.steps:
+        step.healed_locator = None
+        step.healed_pre_actions = None
+    await db.commit()
+    return await _load_workflow(db, wf.id)
+
+
 @router.delete("/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workflow(workflow_id: int, db: AsyncSession = Depends(get_db)) -> None:
     wf = await _load_workflow(db, workflow_id)

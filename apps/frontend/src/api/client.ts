@@ -42,6 +42,9 @@ export const api = {
         schedule_cron: scheduleCron ?? null,
       }),
     }),
+  deleteWorkflow: (id: number) => request<void>(`/api/workflows/${id}`, { method: 'DELETE' }),
+  resetWorkflowCache: (id: number) =>
+    request<WorkflowDTO>(`/api/workflows/${id}/reset-cache`, { method: 'POST' }),
   triggerRun: (
     workflowId: number,
     profileId: number | null,

@@ -2,8 +2,16 @@ from __future__ import annotations
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from app.db.models import Profile, Workflow, WorkflowStep
+
+_SAUCEDEMO_LOCATORS: dict[int, list[dict[str, str]]] = {
+    2: [{"strategy": "css", "value": "[data-test='username']"}, {"strategy": "css", "value": "#user-name"}],
+    3: [{"strategy": "css", "value": "[data-test='password']"}, {"strategy": "css", "value": "#password"}],
+    4: [{"strategy": "css", "value": "[data-test='login-button']"}, {"strategy": "css", "value": "#login-button"}],
+    5: [{"strategy": "css", "value": "[data-test='title']"}, {"strategy": "css", "value": ".title"}],
+}
 
 
 async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> None:
@@ -48,8 +56,26 @@ async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> N
             _add_mock_portal_workflow(session)
             _add_the_internet_workflow(session)
             _add_saucedemo_workflow(session)
+        else:
+            await _upgrade_saucedemo_locators(session)
 
         await session.commit()
+
+
+async def _upgrade_saucedemo_locators(session: AsyncSession) -> None:
+    """Upgrade legacy SauceDemo `testid` selectors (data-testid) to data-test/CSS."""
+    wf = await session.scalar(
+        select(Workflow)
+        .where(Workflow.session_name == "saucedemo")
+        .options(selectinload(Workflow.steps))
+    )
+    if wf is None:
+        return
+    legacy_step2 = next((s for s in wf.steps if s.step_order == 2), None)
+    if legacy_step2 and legacy_step2.locator_chain == [{"strategy": "testid", "value": "username"}]:
+        for step in wf.steps:
+            if step.step_order in _SAUCEDEMO_LOCATORS:
+                step.locator_chain = _SAUCEDEMO_LOCATORS[step.step_order]
 
 
 def _add_mock_portal_workflow(session: AsyncSession) -> None:
@@ -192,14 +218,14 @@ def _add_saucedemo_workflow(session: AsyncSession) -> None:
             step_order=2,
             name="Fill Username",
             action_type="fill",
-            locator_chain=[{"strategy": "testid", "value": "username"}],
+            locator_chain=_SAUCEDEMO_LOCATORS[2],
             input_template="standard_user",
         ),
         WorkflowStep(
             step_order=3,
             name="Fill Password",
             action_type="fill",
-            locator_chain=[{"strategy": "testid", "value": "password"}],
+            locator_chain=_SAUCEDEMO_LOCATORS[3],
             input_template="secret_sauce",
             mask_in_logs=True,
         ),
@@ -207,13 +233,13 @@ def _add_saucedemo_workflow(session: AsyncSession) -> None:
             step_order=4,
             name="Click Login",
             action_type="click",
-            locator_chain=[{"strategy": "testid", "value": "login-button"}],
+            locator_chain=_SAUCEDEMO_LOCATORS[4],
         ),
         WorkflowStep(
             step_order=5,
             name="Assert Products Title",
             action_type="assert_text",
-            locator_chain=[{"strategy": "css", "value": ".title"}],
+            locator_chain=_SAUCEDEMO_LOCATORS[5],
             input_template="Products",
         ),
     ]

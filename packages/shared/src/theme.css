@@ -1,7 +1,8 @@
-/* WebPilot Shared Design Tokens
- * Inspired by opendesignmd.com "linear-app" (linear.app):
- * Near-black canvas (#0B0C10), elevated slate cards (#13161E), hairline borders (#262B38),
- * crisp light ink (#F7F8F8 / #8A8F98), and lavender-blue signature accent (#5E6AD2 / #828FFF).
+/* WebPilot Shared Design Tokens — Vercel Light System
+ * Inspired by opendesignmd.com "vercel" (vercel.com):
+ * Pure white canvas (#FFFFFF), subtle warm-cool sidebar/surface (#FAFAFA / #F5F5F5),
+ * crisp hairline borders (#EAEAEA / #E5E5E5), near-black ink (#171717 / #666666),
+ * and electric blue signature focus/active accent (#0070F3 / #0761D1 / #D3E5FF).
  */
 
 @custom-variant dark (&:is(.dark *));
@@ -49,60 +50,115 @@
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   --radius: 0.5rem;
 
-  /* Linear-app dark surfaces */
-  --background: #0b0c10;
-  --foreground: #f7f8f8;
-  --card: #13161e;
-  --card-foreground: #f7f8f8;
-  --popover: #161923;
-  --popover-foreground: #f7f8f8;
+  /* Vercel Light surfaces */
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
 
-  /* Lavender-blue signature primary (#5E6AD2) */
-  --primary: #5e6ad2;
+  /* Stark black primary CTAs with white text */
+  --primary: #171717;
   --primary-foreground: #ffffff;
 
-  /* Subtle dark slate surfaces & muted ink */
-  --secondary: #1a1e29;
-  --secondary-foreground: #e4e6eb;
-  --muted: #1a1e29;
-  --muted-foreground: #8a8f98;
-  --accent: #1f2432;
-  --accent-foreground: #f7f8f8;
+  /* Clean light neutral surfaces & muted ink */
+  --secondary: #fafafa;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #666666;
+  --accent: #f2f4f7;
+  --accent-foreground: #171717;
 
-  --destructive: #ef4444;
-  --border: #262b38;
-  --input: #262b38;
-  --ring: #828fff;
+  --destructive: #dc2626;
+  --border: #eaeaea;
+  --input: #e5e5e5;
+  --ring: #0070f3;
 
   /* WebPilot domain status accents */
-  --status-deterministic: #10b981;
-  --status-healed: #828fff;
-  --status-paused: #f59e0b;
+  --status-deterministic: #059669;
+  --status-healed: #0070f3;
+  --status-paused: #d97706;
 
-  --sidebar: #0e1016;
-  --sidebar-foreground: #f7f8f8;
-  --sidebar-primary: #5e6ad2;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #171717;
+  --sidebar-primary: #171717;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1a1e29;
-  --sidebar-accent-foreground: #f7f8f8;
-  --sidebar-border: #222633;
-  --sidebar-ring: #828fff;
+  --sidebar-accent: #f0f0f0;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: #eaeaea;
+  --sidebar-ring: #0070f3;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring/60;
   }
+
+  html {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
   body {
     @apply bg-background text-foreground font-sans antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-tap-highlight-color: rgba(0, 112, 243, 0.12);
   }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+    scroll-margin-top: 4rem;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  select {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  [role="dialog"],
+  dialog {
+    overscroll-behavior: contain;
+  }
+
   code,
   pre,
   kbd {
     font-family: var(--font-mono);
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

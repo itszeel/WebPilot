@@ -131,6 +131,37 @@ async def test_api_endpoints_secrets_validation_and_scheduler(tmp_path: Path) ->
             assert map_resp.json()["fuzzy_matched_count"] == 2
             assert map_resp.json()["tokens_used"] == 0
 
+            # Reset healed cache endpoint clears healed_locator and healed_pre_actions
+            wfs_resp = await client.get("/api/workflows")
+            assert wfs_resp.status_code == 200
+            sauce_wf = next(w for w in wfs_resp.json() if "SauceDemo" in w["name"])
+            assert sauce_wf["steps"][1]["locator_chain"][0]["value"] == "[data-test='username']"
+
+            healed_create = await client.post(
+                "/api/workflows",
+                json={
+                    "name": "Healed Cache Target",
+                    "target_url": "http://localhost:5174",
+                    "steps": [
+                        {
+                            "step_order": 1,
+                            "name": "Click",
+                            "action_type": "click",
+                            "locator_chain": [{"strategy": "css", "value": "#orig"}],
+                            "healed_locator": {"strategy": "css", "value": "#healed"},
+                            "healed_pre_actions": [{"strategy": "text", "value": "Dismiss"}],
+                        }
+                    ],
+                },
+            )
+            assert healed_create.status_code == 201
+            healed_id = healed_create.json()["id"]
+            reset_resp = await client.post(f"/api/workflows/{healed_id}/reset-cache")
+            assert reset_resp.status_code == 200
+            reset_step = reset_resp.json()["steps"][0]
+            assert reset_step["healed_locator"] is None
+            assert reset_step["healed_pre_actions"] is None
+
             # Disallowed target_url_override rejected with 422
             bad_override = await client.post(
                 f"/api/workflows/{good_wf.json()['id']}/run",
