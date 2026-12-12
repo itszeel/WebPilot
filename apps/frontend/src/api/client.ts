@@ -42,11 +42,18 @@ export const api = {
         schedule_cron: scheduleCron ?? null,
       }),
     }),
-  triggerRun: (workflowId: number, profileId: number | null) =>
+  triggerRun: (
+    workflowId: number,
+    profileId: number | null,
+    targetUrlOverride?: string | null
+  ) =>
     request<WorkflowRunDTO>(`/api/workflows/${workflowId}/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile_id: profileId }),
+      body: JSON.stringify({
+        profile_id: profileId,
+        target_url_override: targetUrlOverride ?? null,
+      }),
     }),
   listRuns: () => request<WorkflowRunDTO[]>('/api/workflows/runs'),
   getRun: (runId: number) => request<WorkflowRunDTO>(`/api/workflows/runs/${runId}`),

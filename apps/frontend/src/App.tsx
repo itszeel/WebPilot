@@ -6,26 +6,23 @@ import type {
   WorkflowDTO,
   WorkflowRunDTO,
 } from '@webpilot/shared'
-import { Bot, RefreshCw } from 'lucide-react'
+import { Activity, Bot, Database, ExternalLink, RefreshCw, Workflow } from 'lucide-react'
 import { api } from '@/api/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AutofillLogsPage } from '@/pages/AutofillLogsPage'
-import { ProfilesPage } from '@/pages/ProfilesPage'
-import { RunTimelinePage } from '@/pages/RunTimelinePage'
-import { SecretsPage } from '@/pages/SecretsPage'
-import { WorkflowsPage } from '@/pages/WorkflowsPage'
+import { AutomationsPage } from '@/pages/AutomationsPage'
+import { DataVaultPage } from '@/pages/DataVaultPage'
+
+type Section = 'automations' | 'vault' | 'logs'
 
 export function App() {
-  const [tab, setTab] = useState('workflows')
+  const [section, setSection] = useState<Section>('automations')
   const [workflows, setWorkflows] = useState<WorkflowDTO[]>([])
   const [runs, setRuns] = useState<WorkflowRunDTO[]>([])
   const [profiles, setProfiles] = useState<ProfileDTO[]>([])
   const [secrets, setSecrets] = useState<SecretSummaryDTO[]>([])
   const [autofillLogs, setAutofillLogs] = useState<AutofillLogDTO[]>([])
-  const [activeRunId, setActiveRunId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const refreshAll = useCallback(async () => {
@@ -56,76 +53,93 @@ export function App() {
     void refreshAll()
   }, [refreshAll])
 
+  const navItems: Array<{ id: Section; label: string; icon: typeof Workflow; count: number }> = [
+    { id: 'automations', label: 'Automations', icon: Workflow, count: workflows.length },
+    { id: 'vault', label: 'Data & Vault', icon: Database, count: profiles.length + secrets.length },
+    { id: 'logs', label: 'Extension Logs', icon: Activity, count: autofillLogs.length },
+  ]
+
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-background">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Bot className="h-4 w-4" />
+    <div className="min-h-screen bg-background text-foreground md:grid md:grid-cols-[230px_1fr]">
+      <aside className="flex flex-col justify-between border-b border-sidebar-border bg-sidebar p-4 md:min-h-screen md:border-r md:border-b-0">
+        <div className="space-y-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+                <Bot className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold tracking-tight">WebPilot</div>
+                <div className="font-mono text-[10px] text-muted-foreground">Console</div>
+              </div>
             </div>
-            <span className="text-sm font-semibold tracking-tight">WebPilot</span>
-            <Badge variant="secondary" className="font-mono text-[11px]">
-              Control Plane
-            </Badge>
+            <Button size="icon-xs" variant="ghost" onClick={() => void refreshAll()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
           </div>
-          <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void refreshAll()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
+
+          <nav className="flex gap-1.5 overflow-x-auto md:flex-col">
+            {navItems.map((item) => {
+              const Icon = item.icon
+              const active = section === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  className={`flex shrink-0 items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium transition ${
+                    active
+                      ? 'bg-primary/15 text-[#828FFF] ring-1 ring-primary/30'
+                      : 'text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon className="h-3.5 w-3.5" />
+                    {item.label}
+                  </span>
+                  <span className="ml-2 font-mono text-[10px] opacity-75">{item.count}</span>
+                </button>
+              )
+            })}
+          </nav>
         </div>
-      </header>
 
-      <main className="mx-auto max-w-6xl space-y-5 px-6 py-6">
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription className="text-xs">{error}</AlertDescription>
-          </Alert>
-        )}
+        <div className="mt-4 hidden border-t border-sidebar-border pt-3 md:block">
+          <a
+            href="http://localhost:5174"
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center justify-between rounded-md border border-border bg-card px-2.5 py-2 text-xs text-muted-foreground transition hover:text-foreground"
+          >
+            <span>Open Mock Portal</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      </aside>
 
-        <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="workflows">Workflows ({workflows.length})</TabsTrigger>
-            <TabsTrigger value="timeline">Run Timeline ({runs.length})</TabsTrigger>
-            <TabsTrigger value="profiles">Profiles ({profiles.length})</TabsTrigger>
-            <TabsTrigger value="secrets">Secrets ({secrets.length})</TabsTrigger>
-            <TabsTrigger value="autofill">Autofill Logs ({autofillLogs.length})</TabsTrigger>
-          </TabsList>
+      <main className="min-w-0 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto max-w-6xl space-y-5">
+          {error && (
+            <Alert variant="destructive" className="border-red-500/40 bg-red-500/10">
+              <AlertDescription className="text-xs">{error}</AlertDescription>
+            </Alert>
+          )}
 
-          <TabsContent value="workflows">
-            <WorkflowsPage
+          {section === 'automations' && (
+            <AutomationsPage
               workflows={workflows}
+              runs={runs}
               profiles={profiles}
               onRefresh={refreshAll}
-              onRunStarted={(runId) => {
-                setActiveRunId(runId)
-                setTab('timeline')
-                void refreshAll()
-              }}
             />
-          </TabsContent>
+          )}
 
-          <TabsContent value="timeline">
-            <RunTimelinePage
-              runs={runs}
-              activeRunId={activeRunId}
-              onSelectRun={setActiveRunId}
-              onRefresh={refreshAll}
-            />
-          </TabsContent>
+          {section === 'vault' && (
+            <DataVaultPage profiles={profiles} secrets={secrets} onRefresh={refreshAll} />
+          )}
 
-          <TabsContent value="profiles">
-            <ProfilesPage profiles={profiles} onRefresh={refreshAll} />
-          </TabsContent>
-
-          <TabsContent value="secrets">
-            <SecretsPage secrets={secrets} onRefresh={refreshAll} />
-          </TabsContent>
-
-          <TabsContent value="autofill">
-            <AutofillLogsPage logs={autofillLogs} />
-          </TabsContent>
-        </Tabs>
+          {section === 'logs' && <AutofillLogsPage logs={autofillLogs} />}
+        </div>
       </main>
     </div>
   )
