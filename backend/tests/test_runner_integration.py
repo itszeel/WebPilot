@@ -31,7 +31,7 @@ class _TestPortalHandler(BaseHTTPRequestHandler):
         return
 
     def do_GET(self) -> None:
-        if self.path == "/normal":
+        if self.path.startswith("/normal"):
             html = """
             <html><body>
               <input id="company" aria-label="Company" />
@@ -264,6 +264,23 @@ async def test_runner_normal_broken_replay_human_takeover_and_isolation(
             assert res_normal.status == "COMPLETED"
             assert res_normal.tokens_used == 0
             assert healer_zero.calls == 0
+
+            # target_url_override overrides step-1 goto without mutating step definition
+            async with session_factory() as s:
+                run_override = WorkflowRun(
+                    workflow_id=wf_normal.id,
+                    profile_id=profile.id,
+                    target_url_override=f"{test_server}/normal?override=1",
+                )
+                s.add(run_override)
+                await s.commit()
+                run_override_id = run_override.id
+            res_ovr = await runner.execute_run(run_override_id)
+            assert res_ovr.status == "COMPLETED"
+            async with session_factory() as s:
+                wf_check = await s.get(Workflow, wf_normal.id)
+                assert wf_check is not None
+                assert wf_check.target_url == f"{test_server}/normal"
 
             # 2. Compound break (?broken): Run 1 heals, Run 2 replays at 0 calls
             async with session_factory() as s:

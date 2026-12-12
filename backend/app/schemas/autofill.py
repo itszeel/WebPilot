@@ -41,6 +41,7 @@ class AutofillMapResponse(BaseModel):
     fuzzy_matched_count: int
     ai_matched_count: int
     tokens_used: int
+    warning: str | None = None
 
 
 class ExtractedField(BaseModel):

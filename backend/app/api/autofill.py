@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_app_settings, get_db, get_llm_factory
 from app.autofill.ai_mapper import AutofillMapper
+from app.autofill.fuzzy_matcher import fuzzy_match_fields
 from app.config import AppSettings
 from app.db.models import AutofillLog, Profile
 from app.llm.factory import LLMClientFactory
 from app.schemas.api import AutofillLogIn, AutofillLogOut
-from app.schemas.autofill import AutofillMapRequest, AutofillMapResponse
+from app.schemas.autofill import AutofillMapRequest, AutofillMapResponse, MappedFieldOut
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/autofill", tags=["autofill"])
 
 
@@ -26,13 +30,32 @@ async def map_form_fields(
     if profile is None:
         raise HTTPException(status_code=404, detail="Profile not found")
 
+    profile_data = profile.structured_data or {}
     mapper = AutofillMapper(llm_factory, settings)
+    warning: str | None = None
     try:
-        mapped, tokens_used = await mapper.map_fields(payload.fields, profile.structured_data or {})
-    except RuntimeError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"LLM provider error: {exc}") from exc
+        mapped, tokens_used = await mapper.map_fields(payload.fields, profile_data)
+    except Exception as exc:  # noqa: BLE001 - Stage-2 LLM fallback must preserve Stage-1 fuzzy matches
+        logger.warning("Stage-2 AI autofill unavailable, returning fuzzy matches: %s", exc)
+        fuzzy_matched, unmapped = fuzzy_match_fields(
+            payload.fields,
+            profile_data,
+            threshold=settings.autofill.fuzzy_match_threshold,
+        )
+        by_id = {m.field_id: m for m in fuzzy_matched}
+        for field in unmapped:
+            label = field.label or field.aria_label or field.name or field.id or field.field_id
+            by_id[field.field_id] = MappedFieldOut(
+                field_id=field.field_id,
+                label=label,
+                source_key=None,
+                value="",
+                confidence=0.0,
+                method="unmapped",
+            )
+        mapped = [by_id[f.field_id] for f in payload.fields]
+        tokens_used = 0
+        warning = f"AI fallback unavailable ({exc}); showing local fuzzy matches only."
 
     fuzzy_count = sum(1 for m in mapped if m.method == "fuzzy")
     ai_count = sum(1 for m in mapped if m.method == "ai")
@@ -42,6 +65,7 @@ async def map_form_fields(
         fuzzy_matched_count=fuzzy_count,
         ai_matched_count=ai_count,
         tokens_used=tokens_used,
+        warning=warning,
     )
 
 

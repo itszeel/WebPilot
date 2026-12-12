@@ -100,6 +100,7 @@ export interface WorkflowRunDTO {
   finished_at: string | null;
   extracted_output: unknown;
   human_prompt: string | null;
+  target_url_override?: string | null;
   step_executions?: StepExecutionDTO[];
   repair_events?: RepairEventDTO[];
 }
@@ -150,6 +151,7 @@ export interface AutofillMapResponse {
   fuzzy_matched_count: number;
   ai_matched_count: number;
   tokens_used: number;
+  warning?: string | null;
 }
 
 export interface AutofillLogDTO {

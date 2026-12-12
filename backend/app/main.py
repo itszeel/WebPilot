@@ -93,13 +93,17 @@ def create_app(
                 await q.put(event)
 
         async def _trigger_run(
-            workflow_id: int, trigger_type: str = "manual", profile_id: int | None = None
+            workflow_id: int,
+            trigger_type: str = "manual",
+            profile_id: int | None = None,
+            target_url_override: str | None = None,
         ) -> int:
             async with session_factory() as session:
                 run = WorkflowRun(
                     workflow_id=workflow_id,
                     profile_id=profile_id,
                     trigger_type=trigger_type,
+                    target_url_override=target_url_override,
                     status="PENDING",
                 )
                 session.add(run)

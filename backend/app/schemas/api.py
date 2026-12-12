@@ -77,6 +77,7 @@ class WorkflowOut(BaseModel):
 
 class RunTriggerIn(BaseModel):
     profile_id: int | None = None
+    target_url_override: str | None = None
 
 
 class ScheduleToggleIn(BaseModel):
@@ -145,6 +146,7 @@ class WorkflowRunOut(BaseModel):
     finished_at: datetime | None
     extracted_output: Any
     human_prompt: str | None
+    target_url_override: str | None = None
     step_executions: list[StepExecutionOut] = Field(default_factory=list)
     repair_events: list[RepairEventOut] = Field(default_factory=list)
 

@@ -28,6 +28,15 @@ async def init_db(engine: AsyncEngine) -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if engine.dialect.name == "sqlite":
+            cols = (
+                await conn.exec_driver_sql("PRAGMA table_info(workflow_runs)")
+            ).fetchall()
+            col_names = {row[1] for row in cols}
+            if "target_url_override" not in col_names:
+                await conn.exec_driver_sql(
+                    "ALTER TABLE workflow_runs ADD COLUMN target_url_override VARCHAR(500)"
+                )
 
 
 async def get_db_session(

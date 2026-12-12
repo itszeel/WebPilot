@@ -11,8 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_artifacts, get_db, get_takeover_registry
+from app.api.deps import get_app_settings, get_artifacts, get_db, get_takeover_registry
 from app.automation.circuit_breaker import HumanTakeoverRegistry, ResumeDecision
+from app.automation.healer import is_origin_allowed
+from app.config import AppSettings
 from app.db.models import Workflow, WorkflowRun, WorkflowStep
 from app.schemas.api import (
     ResumeRunIn,
@@ -182,11 +184,21 @@ async def trigger_workflow_run(
     request: Request,
     payload: RunTriggerIn | None = None,
     db: AsyncSession = Depends(get_db),
+    settings: AppSettings = Depends(get_app_settings),
 ) -> WorkflowRun:
     await _load_workflow(db, workflow_id)
     profile_id = payload.profile_id if payload else None
+    override = payload.target_url_override.strip() if payload and payload.target_url_override else None
+    if override is not None and not is_origin_allowed(override, settings.automation.allowed_origins):
+        raise HTTPException(
+            status_code=422,
+            detail=f"target_url_override outside allowed_origins: {override}",
+        )
     run_id = await request.app.state.trigger_run(
-        workflow_id=workflow_id, trigger_type="manual", profile_id=profile_id
+        workflow_id=workflow_id,
+        trigger_type="manual",
+        profile_id=profile_id,
+        target_url_override=override,
     )
     return await get_run_detail(run_id, db)
 

@@ -159,6 +159,8 @@ class WorkflowRunner:
                     resolved_input = self._resolve_template(
                         step.input_template, profile_data, secrets_plain
                     )
+                    if idx == 0 and step.action_type == "goto" and run.target_url_override:
+                        resolved_input = run.target_url_override
 
                     await self._run_pre_actions(active_root, step.healed_pre_actions)
 

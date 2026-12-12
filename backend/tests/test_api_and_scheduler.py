@@ -131,7 +131,14 @@ async def test_api_endpoints_secrets_validation_and_scheduler(tmp_path: Path) ->
             assert map_resp.json()["fuzzy_matched_count"] == 2
             assert map_resp.json()["tokens_used"] == 0
 
-            # Upstream LLM error in /api/autofill/map returns clean 502 JSON instead of 500 crash
+            # Disallowed target_url_override rejected with 422
+            bad_override = await client.post(
+                f"/api/workflows/{good_wf.json()['id']}/run",
+                json={"target_url_override": "https://evil.example/steal"},
+            )
+            assert bad_override.status_code == 422
+
+            # Upstream LLM error in /api/autofill/map gracefully falls back to Stage-1 fuzzy matches
             class _FailingRunnable:
                 async def ainvoke(self, _messages):  # type: ignore[no-untyped-def]
                     raise OSError("404 model not found")
@@ -150,12 +157,16 @@ async def test_api_endpoints_secrets_validation_and_scheduler(tmp_path: Path) ->
                         "page_url": "http://localhost:5174",
                         "page_title": "Portal",
                         "fields": [
-                            {"field_id": "f_unk", "name": "mystery_field", "label": "Mystery Field"}
+                            {"field_id": "f_ok", "name": "company_name", "label": "Company Name"},
+                            {"field_id": "f_unk", "name": "mystery_field", "label": "Mystery Field"},
                         ],
                     },
                 )
-                assert err_map.status_code == 502
-                assert "404 model not found" in err_map.json()["detail"]
+                assert err_map.status_code == 200
+                body = err_map.json()
+                assert body["fuzzy_matched_count"] == 1
+                assert body["tokens_used"] == 0
+                assert "404 model not found" in (body.get("warning") or "")
             finally:
                 app.state.llm_factory = orig_factory
 

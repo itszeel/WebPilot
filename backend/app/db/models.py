@@ -113,6 +113,7 @@ class WorkflowRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     extracted_output: Mapped[Any] = mapped_column(JSON, nullable=True)
     human_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_url_override: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     workflow: Mapped[Workflow] = relationship(back_populates="runs")
     step_executions: Mapped[list[StepExecution]] = relationship(
