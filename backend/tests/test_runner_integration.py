@@ -1,0 +1,417 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.fernet import Fernet
+from playwright.async_api import async_playwright
+
+from app.automation.circuit_breaker import HumanTakeoverRegistry, ResumeDecision
+from app.automation.runner import WorkflowRunner
+from app.config import AppSettings
+from app.db.models import Profile, RepairEvent, Secret, StepExecution, Workflow, WorkflowRun, WorkflowStep
+from app.db.session import create_engine_and_sessionmaker, init_db
+from app.schemas.repair import LocatorSpec, RepairProposal, RepairResult
+from app.security.secrets import SecretCipher
+from app.storage.artifacts import ArtifactStore
+
+
+class _TestPortalHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/normal":
+            html = """
+            <html><body>
+              <input id="company" aria-label="Company" />
+              <input id="pw" type="password" aria-label="Password" />
+              <button id="submit-btn" onclick="document.getElementById('out').textContent =
+                document.getElementById('company').value + ':' + document.getElementById('pw').value">
+                Save Normal
+              </button>
+              <div id="out"></div>
+            </body></html>
+            """
+        elif self.path == "/broken":
+            html = """
+            <html><body>
+              <div id="promo-modal" role="dialog" aria-modal="true"
+                   style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99">
+                <button id="close-promo" onclick="document.getElementById('promo-modal').remove()">
+                  Close Promo
+                </button>
+              </div>
+              <button id="confirm-order" onclick="document.getElementById('out').textContent='HEALED_OK'">
+                Continue Next
+              </button>
+              <div id="out"></div>
+            </body></html>
+            """
+        elif self.path == "/unrecoverable":
+            html = """
+            <html><body>
+              <button id="step2-ok" onclick="document.getElementById('out').textContent='STEP2_OK'">
+                Step 2 Finish
+              </button>
+              <div id="out"></div>
+            </body></html>
+            """
+        elif self.path.startswith("/cookie"):
+            cookie_val = self.path.split("val=")[-1]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Set-Cookie", f"wp_user={cookie_val}; Path=/")
+            body = """
+            <html><body>
+              <div id="cookie-val"></div>
+              <script>document.getElementById('cookie-val').textContent = document.cookie;</script>
+            </body></html>
+            """.encode()
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        body = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def test_server() -> str:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _TestPortalHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+class _FakeHealer:
+    def __init__(self, mode: str = "heal") -> None:
+        self.calls = 0
+        self.mode = mode
+
+    async def propose_repair(self, **_kwargs: Any) -> RepairResult:
+        self.calls += 1
+        if self.mode == "low_confidence":
+            return RepairResult(
+                accepted=False,
+                proposal=RepairProposal(
+                    repair_type="cannot_repair",
+                    confidence=0.2,
+                    reasoning="Cannot locate control",
+                ),
+                tokens_used=55,
+                rejection_reason="Low confidence",
+            )
+        return RepairResult(
+            accepted=True,
+            proposal=RepairProposal(
+                repair_type="dismiss_modal_and_replace_locator",
+                dismiss_locator=LocatorSpec(strategy="role", role="button", value="Close Promo"),
+                replacement_locator=LocatorSpec(
+                    strategy="role", role="button", value="Continue Next"
+                ),
+                confidence=0.95,
+                reasoning="Dismissed blocking modal and updated button locator.",
+            ),
+            tokens_used=120,
+        )
+
+
+def _make_settings(tmp_path: Path) -> AppSettings:
+    settings = AppSettings()
+    settings.automation.headless = True
+    settings.automation.default_step_timeout_ms = 1200
+    settings.self_healing.max_step_repairs = 1
+    settings.self_healing.max_run_failures = 2
+    settings.env.webpilot_secret_key = Fernet.generate_key().decode("utf-8")
+    settings.artifacts_dir = tmp_path / "artifacts"
+    return settings
+
+
+@pytest.mark.asyncio
+async def test_runner_normal_broken_replay_human_takeover_and_isolation(
+    tmp_path: Path, test_server: str
+) -> None:
+    settings = _make_settings(tmp_path)
+    cipher = SecretCipher(settings.env.webpilot_secret_key)
+    artifacts = ArtifactStore(settings.artifacts_dir)
+    engine, session_factory = create_engine_and_sessionmaker(
+        f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+    )
+    await init_db(engine)
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            # 1. Normal deterministic flow (0 healer calls, templates + masking)
+            async with session_factory() as s:
+                profile = Profile(
+                    name="Acme",
+                    source_type="json",
+                    structured_data={"company_name": "Acme Corp"},
+                )
+                secret = Secret(name="portal_pw", encrypted_value=cipher.encrypt("s3cr3t!"))
+                wf_normal = Workflow(
+                    name="Normal Flow",
+                    target_url=f"{test_server}/normal",
+                    session_name="normal-sess",
+                )
+                s.add_all([profile, secret, wf_normal])
+                await s.flush()
+                s.add_all(
+                    [
+                        WorkflowStep(
+                            workflow_id=wf_normal.id,
+                            step_order=1,
+                            name="Open",
+                            action_type="goto",
+                            locator_chain=[],
+                            input_template=f"{test_server}/normal",
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_normal.id,
+                            step_order=2,
+                            name="Fill Company",
+                            action_type="fill",
+                            locator_chain=[{"strategy": "css", "value": "#company"}],
+                            input_template="{{profile.company_name}}",
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_normal.id,
+                            step_order=3,
+                            name="Fill Password",
+                            action_type="fill",
+                            locator_chain=[{"strategy": "css", "value": "#pw"}],
+                            input_template="{{secret:portal_pw}}",
+                            mask_in_logs=True,
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_normal.id,
+                            step_order=4,
+                            name="Submit",
+                            action_type="click",
+                            locator_chain=[{"strategy": "css", "value": "#submit-btn"}],
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_normal.id,
+                            step_order=5,
+                            name="Verify Output",
+                            action_type="assert_text",
+                            locator_chain=[{"strategy": "css", "value": "#out"}],
+                            input_template="Acme Corp:s3cr3t!",
+                        ),
+                    ]
+                )
+                await s.flush()
+                run_normal = WorkflowRun(workflow_id=wf_normal.id, profile_id=profile.id)
+                s.add(run_normal)
+                await s.commit()
+                run_normal_id = run_normal.id
+
+            healer_zero = _FakeHealer()
+            takeover = HumanTakeoverRegistry()
+            runner = WorkflowRunner(
+                session_factory=session_factory,
+                browser=browser,
+                settings=settings,
+                artifacts=artifacts,
+                healer=healer_zero,
+                cipher=cipher,
+                takeover_registry=takeover,
+            )
+            res_normal = await runner.execute_run(run_normal_id)
+            assert res_normal.status == "COMPLETED"
+            assert res_normal.tokens_used == 0
+            assert healer_zero.calls == 0
+
+            # 2. Compound break (?broken): Run 1 heals, Run 2 replays at 0 calls
+            async with session_factory() as s:
+                wf_broken = Workflow(
+                    name="Broken Flow",
+                    target_url=f"{test_server}/broken",
+                    session_name="broken-sess",
+                )
+                s.add(wf_broken)
+                await s.flush()
+                s.add_all(
+                    [
+                        WorkflowStep(
+                            workflow_id=wf_broken.id,
+                            step_order=1,
+                            name="Open Broken",
+                            action_type="goto",
+                            locator_chain=[],
+                            input_template=f"{test_server}/broken",
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_broken.id,
+                            step_order=2,
+                            name="Click Submit",
+                            action_type="click",
+                            locator_chain=[{"strategy": "testid", "value": "old-submit"}],
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_broken.id,
+                            step_order=3,
+                            name="Verify Healed",
+                            action_type="assert_text",
+                            locator_chain=[{"strategy": "css", "value": "#out"}],
+                            input_template="HEALED_OK",
+                        ),
+                    ]
+                )
+                await s.flush()
+                run_b1 = WorkflowRun(workflow_id=wf_broken.id)
+                s.add(run_b1)
+                await s.commit()
+                run_b1_id = run_b1.id
+                wf_broken_id = wf_broken.id
+
+            healer_heal = _FakeHealer(mode="heal")
+            runner_heal = WorkflowRunner(
+                session_factory=session_factory,
+                browser=browser,
+                settings=settings,
+                artifacts=artifacts,
+                healer=healer_heal,
+                cipher=cipher,
+                takeover_registry=takeover,
+            )
+            res_b1 = await runner_heal.execute_run(run_b1_id)
+            assert res_b1.status == "COMPLETED"
+            assert healer_heal.calls == 1
+            assert res_b1.tokens_used == 120
+
+            async with session_factory() as s:
+                run_b2 = WorkflowRun(workflow_id=wf_broken_id)
+                s.add(run_b2)
+                await s.commit()
+                run_b2_id = run_b2.id
+
+            res_b2 = await runner_heal.execute_run(run_b2_id)
+            assert res_b2.status == "COMPLETED"
+            assert healer_heal.calls == 1  # Zero new AI calls on replay!
+            assert res_b2.tokens_used == 0
+
+            # 3. Unrecoverable step trips circuit breaker -> WAITING_HUMAN -> mark_step_complete
+            async with session_factory() as s:
+                wf_pause = Workflow(
+                    name="Pause Flow",
+                    target_url=f"{test_server}/unrecoverable",
+                    session_name="pause-sess",
+                )
+                s.add(wf_pause)
+                await s.flush()
+                s.add_all(
+                    [
+                        WorkflowStep(
+                            workflow_id=wf_pause.id,
+                            step_order=1,
+                            name="Open Page",
+                            action_type="goto",
+                            locator_chain=[],
+                            input_template=f"{test_server}/unrecoverable",
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_pause.id,
+                            step_order=2,
+                            name="Missing Step",
+                            action_type="click",
+                            locator_chain=[{"strategy": "css", "value": "#does-not-exist"}],
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_pause.id,
+                            step_order=3,
+                            name="Finish Step",
+                            action_type="click",
+                            locator_chain=[{"strategy": "css", "value": "#step2-ok"}],
+                        ),
+                    ]
+                )
+                await s.flush()
+                run_pause = WorkflowRun(workflow_id=wf_pause.id)
+                s.add(run_pause)
+                await s.commit()
+                run_pause_id = run_pause.id
+
+            healer_fail = _FakeHealer(mode="low_confidence")
+            runner_pause = WorkflowRunner(
+                session_factory=session_factory,
+                browser=browser,
+                settings=settings,
+                artifacts=artifacts,
+                healer=healer_fail,
+                cipher=cipher,
+                takeover_registry=takeover,
+            )
+            paused_seen = asyncio.Event()
+
+            async def _on_event(evt: dict[str, Any]) -> None:
+                if evt.get("status") == "WAITING_HUMAN":
+                    paused_seen.set()
+
+            task = asyncio.create_task(runner_pause.execute_run(run_pause_id, _on_event))
+            await asyncio.wait_for(paused_seen.wait(), timeout=10.0)
+            takeover.resolve_waiter(run_pause_id, ResumeDecision(action="mark_step_complete"))
+            res_pause = await asyncio.wait_for(task, timeout=10.0)
+            assert res_pause.status == "COMPLETED"
+
+            # 4. Concurrent runs do not leak cookies across distinct sessions
+            async with session_factory() as s:
+                wf_a = Workflow(name="Sess A", target_url=f"{test_server}/cookie?val=alpha", session_name="alpha")
+                wf_b = Workflow(name="Sess B", target_url=f"{test_server}/cookie?val=beta", session_name="beta")
+                s.add_all([wf_a, wf_b])
+                await s.flush()
+                for wf, val in ((wf_a, "alpha"), (wf_b, "beta")):
+                    s.add_all(
+                        [
+                            WorkflowStep(
+                                workflow_id=wf.id,
+                                step_order=1,
+                                name="Set Cookie",
+                                action_type="goto",
+                                locator_chain=[],
+                                input_template=f"{test_server}/cookie?val={val}",
+                            ),
+                            WorkflowStep(
+                                workflow_id=wf.id,
+                                step_order=2,
+                                name="Assert Cookie",
+                                action_type="assert_text",
+                                locator_chain=[{"strategy": "css", "value": "#cookie-val"}],
+                                input_template=f"wp_user={val}",
+                            ),
+                        ]
+                    )
+                await s.flush()
+                r_a = WorkflowRun(workflow_id=wf_a.id)
+                r_b = WorkflowRun(workflow_id=wf_b.id)
+                s.add_all([r_a, r_b])
+                await s.commit()
+                ra_id, rb_id = r_a.id, r_b.id
+
+            res_a, res_b = await asyncio.gather(
+                runner.execute_run(ra_id),
+                runner.execute_run(rb_id),
+            )
+            assert res_a.status == "COMPLETED"
+            assert res_b.status == "COMPLETED"
+        finally:
+            await browser.close()
+            await engine.dispose()
