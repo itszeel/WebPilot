@@ -59,7 +59,13 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const activeProfile = profiles.find((p) => p.id === selectedId) ?? profiles[0] ?? null
+  const preferredProfile =
+    profiles.find(
+      (p) =>
+        p.structured_data &&
+        ('contact_email' in p.structured_data || 'tax_id' in p.structured_data)
+    ) ?? profiles[0]
+  const activeProfile = profiles.find((p) => p.id === selectedId) ?? preferredProfile ?? null
 
   useEffect(() => {
     if (!activeProfile) {
@@ -216,7 +222,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
         </Alert>
       )}
 
-      <Card>
+      <Card className="bg-card shadow-2xs">
         <CardHeader className="pb-3">
           <CardTitle className="text-sm">Import Document (JSON, CSV, or PDF)</CardTitle>
           <CardDescription className="text-xs">
@@ -261,8 +267,8 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
         </CardContent>
       </Card>
 
-      <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.8fr)]">
-        <Card className="min-w-0">
+      <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-12">
+        <Card className="min-w-0 bg-card shadow-2xs xl:col-span-7">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -338,6 +344,11 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
                 </div>
               ) : (
                 <div className="space-y-2">
+                  <div className="grid grid-cols-[1fr_1.4fr_28px] gap-2 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    <span>Field Key</span>
+                    <span>Value</span>
+                    <span className="sr-only">Remove</span>
+                  </div>
                   {rows.map((row, idx) => (
                     <div key={row.id} className="grid grid-cols-[1fr_1.4fr_auto] gap-2">
                       <Input
@@ -403,7 +414,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
           )}
         </Card>
 
-        <Card className="h-fit">
+        <Card className="h-fit bg-card shadow-2xs xl:col-span-5">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm">Credential Vault</CardTitle>
             <CardDescription className="text-xs">

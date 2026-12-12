@@ -34,6 +34,7 @@ from app.db.models import (
     WorkflowRun,
     WorkflowStep,
 )
+from app.schemas.repair import RepairProposal
 from app.security.secrets import SecretCipher, mask_secrets
 from app.storage.artifacts import ArtifactStore
 
@@ -162,7 +163,7 @@ class WorkflowRunner:
                     if idx == 0 and step.action_type == "goto" and run.target_url_override:
                         resolved_input = run.target_url_override
 
-                    await self._run_pre_actions(active_root, step.healed_pre_actions)
+                    await self._run_pre_actions(page, active_root, step.healed_pre_actions)
 
                     started = time.perf_counter()
                     used_locator, err_msg = await self._try_step_locators(
@@ -359,7 +360,7 @@ class WorkflowRunner:
         return page.frame_locator(f"iframe[title='{value}'], iframe[name='{value}']")
 
     async def _run_pre_actions(
-        self, root: Page | FrameLocator, pre_actions: list[dict[str, Any]] | None
+        self, page: Page, root: Page | FrameLocator, pre_actions: list[dict[str, Any]] | None
     ) -> None:
         if not pre_actions:
             return
@@ -367,6 +368,7 @@ class WorkflowRunner:
             try:
                 loc = resolve_playwright_locator(root, action_spec).first
                 await loc.click(timeout=600)
+                await self._wait_for_dialogs_hidden(page)
             except PlaywrightError as exc:
                 logger.debug("Pre-action skipped: %s", exc)
                 continue
@@ -521,22 +523,83 @@ class WorkflowRunner:
             proposal.replacement_locator.model_dump() if proposal.replacement_locator else None
         )
         candidate_spec = replace_dict or failed_loc
+        total_tokens = repair_result.tokens_used
 
         try:
             if dismiss_dict is not None:
                 await resolve_playwright_locator(active_root, dismiss_dict).first.click(
                     timeout=timeout_ms
                 )
-            await self._execute_action(
-                page=page,
-                active_root=active_root,
-                action_type=step.action_type,
-                spec=candidate_spec,
-                resolved_input=resolved_input,
-                timeout_ms=timeout_ms,
-                run_id=run.id,
-                extracted_items=extracted_items,
-            )
+                await self._wait_for_dialogs_hidden(page)
+                existing_pre = list(step.healed_pre_actions or [])
+                if dismiss_dict not in existing_pre:
+                    existing_pre.append(dismiss_dict)
+                step.healed_pre_actions = existing_pre
+
+            try:
+                await self._execute_action(
+                    page=page,
+                    active_root=active_root,
+                    action_type=step.action_type,
+                    spec=candidate_spec,
+                    resolved_input=resolved_input,
+                    timeout_ms=timeout_ms,
+                    run_id=run.id,
+                    extracted_items=extracted_items,
+                )
+            except (PlaywrightError, AssertionError, ValueError, OSError):
+                # Phase 2: Modal dismissal may have revealed a renamed/shifted underlying control.
+                if (
+                    dismiss_dict is None
+                    or replace_dict is not None
+                    or proposal.repair_type != "dismiss_modal_then_retry"
+                ):
+                    raise
+
+                revealed_raw = await self._capture_aria_yaml(page)
+                pruned_aria = mask_secrets(
+                    prune_aria_snapshot(revealed_raw, self._settings.self_healing),
+                    secret_values,
+                )
+                try:
+                    phase2 = await self._healer.propose_repair(
+                        step_name=step.name,
+                        action_type=step.action_type,
+                        failed_locator=failed_loc,
+                        error_message="Target control missing after modal dismissal.",
+                        pruned_aria=pruned_aria,
+                        page_url=page.url,
+                    )
+                except Exception as phase2_exc:  # noqa: BLE001 - trip circuit breaker on healer failure
+                    logger.warning(
+                        "Phase-2 AI repair failed: %s", mask_secrets(str(phase2_exc), secret_values)
+                    )
+                    return False, active_root
+
+                run.tokens_used += phase2.tokens_used
+                total_tokens += phase2.tokens_used
+                if not phase2.accepted or phase2.proposal.replacement_locator is None:
+                    return False, active_root
+
+                replace_dict = phase2.proposal.replacement_locator.model_dump()
+                candidate_spec = replace_dict
+                proposal = RepairProposal(
+                    repair_type="dismiss_modal_and_replace_locator",
+                    dismiss_locator=proposal.dismiss_locator,
+                    replacement_locator=phase2.proposal.replacement_locator,
+                    confidence=min(proposal.confidence, phase2.proposal.confidence),
+                    reasoning=f"{proposal.reasoning} -> {phase2.proposal.reasoning}",
+                )
+                await self._execute_action(
+                    page=page,
+                    active_root=active_root,
+                    action_type=step.action_type,
+                    spec=candidate_spec,
+                    resolved_input=resolved_input,
+                    timeout_ms=timeout_ms,
+                    run_id=run.id,
+                    extracted_items=extracted_items,
+                )
         except (PlaywrightError, AssertionError, ValueError, OSError) as retry_exc:
             logger.debug("Repaired step retry failed: %s", mask_secrets(str(retry_exc), secret_values))
             return False, active_root
@@ -544,11 +607,6 @@ class WorkflowRunner:
         if step.action_type == "switch_frame":
             active_root = self._enter_frame(page, candidate_spec)
 
-        if dismiss_dict is not None:
-            existing_pre = list(step.healed_pre_actions or [])
-            if dismiss_dict not in existing_pre:
-                existing_pre.append(dismiss_dict)
-            step.healed_pre_actions = existing_pre
         if replace_dict is not None:
             step.healed_locator = replace_dict
 
@@ -578,7 +636,7 @@ class WorkflowRunner:
                 screenshot_path=screenshot_rel,
                 reasoning=proposal.reasoning,
                 confidence=proposal.confidence,
-                tokens_used=repair_result.tokens_used,
+                tokens_used=total_tokens,
             )
         )
         await session.commit()
@@ -588,21 +646,22 @@ class WorkflowRunner:
                 "run_id": run.id,
                 "step_order": step.step_order,
                 "status": "HEALED",
-                "tokens_used": repair_result.tokens_used,
+                "tokens_used": total_tokens,
             },
         )
         return True, active_root
 
     @staticmethod
-    async def _capture_aria_yaml(page: Page) -> str:
+    async def _wait_for_dialogs_hidden(page: Page) -> None:
+        dialog = page.locator("[role='dialog'], [aria-modal='true']").first
         try:
-            dialog = page.locator("[role='dialog'], [aria-modal='true']").first
             if await dialog.is_visible():
-                dialog_aria = await dialog.aria_snapshot()
-                body_aria = await page.locator("body").aria_snapshot()
-                return f"{dialog_aria}\n{body_aria}"
-        except PlaywrightError as exc:
-            logger.debug("Modal ARIA snapshot fallback to body: %s", exc)
+                await dialog.wait_for(state="hidden", timeout=1500)
+        except PlaywrightError:
+            pass
+
+    @staticmethod
+    async def _capture_aria_yaml(page: Page) -> str:
         return await page.locator("body").aria_snapshot()
 
     async def _capture_screenshot(self, page: Page, run_id: int, filename: str) -> str | None:

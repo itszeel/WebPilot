@@ -58,6 +58,21 @@ class _TestPortalHandler(BaseHTTPRequestHandler):
               <div id="out"></div>
             </body></html>
             """
+        elif self.path == "/radix-modal-broken":
+            html = """
+            <html><body>
+              <div id="app-root" aria-hidden="true">
+                <input id="org-title-v2" aria-label="Organization Legal Name" />
+              </div>
+              <div id="radix-dialog" role="dialog" aria-modal="true"
+                   style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99">
+                <button id="dismiss-notice" onclick="setTimeout(() => {
+                  document.getElementById('radix-dialog').style.display='none';
+                  document.getElementById('app-root').removeAttribute('aria-hidden');
+                }, 150)">Dismiss Notice</button>
+              </div>
+            </body></html>
+            """
         elif self.path == "/unrecoverable":
             html = """
             <html><body>
@@ -607,6 +622,122 @@ async def test_runner_normal_broken_replay_human_takeover_and_isolation(
             await dl_obj.save_as(str(artifacts.resolve_run_artifact(r_dl_id, saved_rel)))
             assert artifacts.resolve_run_artifact(r_dl_id, saved_rel).read_bytes() == b"downloaded-content"
             await ctx.close()
+        finally:
+            await browser.close()
+            await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_two_phase_modal_dismissal_and_selector_repair_and_replay(
+    tmp_path: Path, test_server: str
+) -> None:
+    """Verify two-phase healing when an aria-hidden dialog hides renamed controls."""
+    settings = _make_settings(tmp_path)
+    cipher = SecretCipher(settings.env.webpilot_secret_key)
+    artifacts = ArtifactStore(settings.artifacts_dir)
+    engine, session_factory = create_engine_and_sessionmaker(
+        f"sqlite+aiosqlite:///{tmp_path / 'two_phase.db'}"
+    )
+    await init_db(engine)
+
+    class _TwoPhaseHealer:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def propose_repair(self, **kwargs: Any) -> RepairResult:
+            aria = str(kwargs.get("pruned_aria", ""))
+            self.calls.append(aria)
+            if "Organization Legal Name" not in aria:
+                return RepairResult(
+                    accepted=True,
+                    proposal=RepairProposal(
+                        repair_type="dismiss_modal_then_retry",
+                        dismiss_locator=LocatorSpec(
+                            strategy="role", role="button", value="Dismiss Notice"
+                        ),
+                        confidence=0.92,
+                        reasoning="Modal hides form; dismiss first.",
+                    ),
+                    tokens_used=90,
+                )
+            return RepairResult(
+                accepted=True,
+                proposal=RepairProposal(
+                    repair_type="replace_locator",
+                    replacement_locator=LocatorSpec(
+                        strategy="role", role="textbox", value="Organization Legal Name"
+                    ),
+                    confidence=0.96,
+                    reasoning="Updated field label after modal dismissed.",
+                ),
+                tokens_used=85,
+            )
+
+    healer = _TwoPhaseHealer()
+    takeover = HumanTakeoverRegistry()
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            async with session_factory() as s:
+                wf = Workflow(
+                    name="Radix Modal Flow",
+                    target_url=f"{test_server}/radix-modal-broken",
+                    session_name="radix-sess",
+                )
+                s.add(wf)
+                await s.flush()
+                s.add_all(
+                    [
+                        WorkflowStep(
+                            workflow_id=wf.id,
+                            step_order=1,
+                            name="Open",
+                            action_type="goto",
+                            locator_chain=[],
+                            input_template=f"{test_server}/radix-modal-broken",
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf.id,
+                            step_order=2,
+                            name="Fill Org",
+                            action_type="fill",
+                            locator_chain=[{"strategy": "testid", "value": "company-name-input"}],
+                            input_template="Acme Robotics Inc.",
+                        ),
+                    ]
+                )
+                await s.flush()
+                r1 = WorkflowRun(workflow_id=wf.id)
+                s.add(r1)
+                await s.commit()
+                wf_id, r1_id = wf.id, r1.id
+
+            runner = WorkflowRunner(
+                session_factory=session_factory,
+                browser=browser,
+                settings=settings,
+                artifacts=artifacts,
+                healer=healer,
+                cipher=cipher,
+                takeover_registry=takeover,
+            )
+            res1 = await runner.execute_run(r1_id)
+            assert res1.status == "COMPLETED"
+            assert res1.tokens_used == 175
+            assert len(healer.calls) == 2
+
+            # Replay should run deterministically with 0 AI calls
+            async with session_factory() as s:
+                r2 = WorkflowRun(workflow_id=wf_id)
+                s.add(r2)
+                await s.commit()
+                r2_id = r2.id
+
+            res2 = await runner.execute_run(r2_id)
+            assert res2.status == "COMPLETED"
+            assert res2.tokens_used == 0
+            assert len(healer.calls) == 2
         finally:
             await browser.close()
             await engine.dispose()
