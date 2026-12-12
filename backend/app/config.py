@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class LLMConfig(BaseModel):
     provider: str = "google_genai"
-    model: str = "gemini-2.5-flash"
+    model: str = "gemini-3.5-flash-lite"
     temperature: float = 0.0
     request_timeout_sec: int = 20
     max_llm_retries: int = 2

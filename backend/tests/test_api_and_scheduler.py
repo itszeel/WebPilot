@@ -131,6 +131,34 @@ async def test_api_endpoints_secrets_validation_and_scheduler(tmp_path: Path) ->
             assert map_resp.json()["fuzzy_matched_count"] == 2
             assert map_resp.json()["tokens_used"] == 0
 
+            # Upstream LLM error in /api/autofill/map returns clean 502 JSON instead of 500 crash
+            class _FailingRunnable:
+                async def ainvoke(self, _messages):  # type: ignore[no-untyped-def]
+                    raise OSError("404 model not found")
+
+            class _FailingFactory:
+                def structured_model(self, _schema):  # type: ignore[no-untyped-def]
+                    return _FailingRunnable()
+
+            orig_factory = app.state.llm_factory
+            app.state.llm_factory = _FailingFactory()
+            try:
+                err_map = await client.post(
+                    "/api/autofill/map",
+                    json={
+                        "profile_id": prof_id,
+                        "page_url": "http://localhost:5174",
+                        "page_title": "Portal",
+                        "fields": [
+                            {"field_id": "f_unk", "name": "mystery_field", "label": "Mystery Field"}
+                        ],
+                    },
+                )
+                assert err_map.status_code == 502
+                assert "404 model not found" in err_map.json()["detail"]
+            finally:
+                app.state.llm_factory = orig_factory
+
             # Scheduler skips workflows with active RUNNING/WAITING_HUMAN runs
             triggered: list[int] = []
 

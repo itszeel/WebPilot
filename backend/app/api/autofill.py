@@ -31,6 +31,8 @@ async def map_form_fields(
         mapped, tokens_used = await mapper.map_fields(payload.fields, profile.structured_data or {})
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM provider error: {exc}") from exc
 
     fuzzy_count = sum(1 for m in mapped if m.method == "fuzzy")
     ai_count = sum(1 for m in mapped if m.method == "ai")

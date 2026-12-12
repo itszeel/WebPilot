@@ -48,6 +48,8 @@ async def upload_profile_document(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM provider error: {exc}") from exc
 
     profile = Profile(
         name=(name or filename).strip(),

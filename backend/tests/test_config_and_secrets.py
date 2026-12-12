@@ -14,7 +14,7 @@ def test_get_settings_loads_root_config_json(monkeypatch: pytest.MonkeyPatch) ->
     settings = get_settings()
 
     assert isinstance(settings, AppSettings)
-    assert settings.llm.model == "gemini-2.5-flash"
+    assert settings.llm.model == "gemini-3.5-flash-lite"
     assert settings.self_healing.max_step_repairs == 2
     assert settings.self_healing.max_aria_tokens == 1500
     assert settings.autofill.send_raw_pii_to_llm is False
