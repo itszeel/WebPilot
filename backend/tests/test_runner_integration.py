@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +13,13 @@ from playwright.async_api import async_playwright
 from app.automation.circuit_breaker import HumanTakeoverRegistry, ResumeDecision
 from app.automation.runner import WorkflowRunner
 from app.config import AppSettings
-from app.db.models import Profile, RepairEvent, Secret, StepExecution, Workflow, WorkflowRun, WorkflowStep
+from app.db.models import (
+    Profile,
+    Secret,
+    Workflow,
+    WorkflowRun,
+    WorkflowStep,
+)
 from app.db.session import create_engine_and_sessionmaker, init_db
 from app.schemas.repair import LocatorSpec, RepairProposal, RepairResult
 from app.security.secrets import SecretCipher
@@ -22,10 +27,10 @@ from app.storage.artifacts import ArtifactStore
 
 
 class _TestPortalHandler(BaseHTTPRequestHandler):
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         if self.path == "/normal":
             html = """
             <html><body>
@@ -67,12 +72,12 @@ class _TestPortalHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Set-Cookie", f"wp_user={cookie_val}; Path=/")
-            body = """
+            body = b"""
             <html><body>
               <div id="cookie-val"></div>
               <script>document.getElementById('cookie-val').textContent = document.cookie;</script>
             </body></html>
-            """.encode()
+            """
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

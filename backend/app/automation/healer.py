@@ -18,9 +18,12 @@ def is_origin_allowed(url: str, allowed_origins: list[str]) -> bool:
         return False
     for origin in allowed_origins:
         allowed = urlparse(origin)
-        if parsed.scheme == allowed.scheme and parsed.hostname == allowed.hostname:
-            if allowed.port is None or parsed.port == allowed.port:
-                return True
+        if (
+            parsed.scheme == allowed.scheme
+            and parsed.hostname == allowed.hostname
+            and (allowed.port is None or parsed.port == allowed.port)
+        ):
+            return True
     return False
 
 

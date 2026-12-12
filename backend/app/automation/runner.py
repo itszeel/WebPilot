@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from playwright.async_api import Browser, BrowserContext, FrameLocator, Page
+from playwright.async_api import Error as PlaywrightError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -36,6 +38,7 @@ from app.storage.artifacts import ArtifactStore
 
 _SECRET_PATTERN = re.compile(r"\{\{secret:([a-zA-Z0-9_.-]+)\}\}")
 _PROFILE_PATTERN = re.compile(r"\{\{profile\.([a-zA-Z0-9_.-]+)\}\}")
+logger = logging.getLogger(__name__)
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -291,7 +294,7 @@ class WorkflowRunner:
                 await session.commit()
                 await self._emit(event_callback, {"run_id": run_id, "status": "COMPLETED"})
                 return run
-            except Exception as exc:
+            except (PlaywrightError, AssertionError, ValueError, OSError) as exc:
                 run.status = "FAILED"
                 run.finished_at = datetime.now(UTC)
                 run.human_prompt = mask_secrets(str(exc), secret_values)
@@ -335,7 +338,8 @@ class WorkflowRunner:
             try:
                 loc = resolve_playwright_locator(root, action_spec).first
                 await loc.click(timeout=600)
-            except Exception:
+            except PlaywrightError as exc:
+                logger.debug("Pre-action skipped: %s", exc)
                 continue
 
     async def _try_step_locators(
@@ -353,7 +357,7 @@ class WorkflowRunner:
                 target = resolved_input or ""
                 await page.goto(target, timeout=timeout_ms, wait_until="domcontentloaded")
                 return None, None
-            except Exception as exc:
+            except PlaywrightError as exc:
                 return None, str(exc)
 
         chain = ordered_locator_chain(step.healed_locator, step.locator_chain or [])
@@ -374,7 +378,7 @@ class WorkflowRunner:
                     extracted_items=extracted_items,
                 )
                 return spec, None
-            except Exception as exc:
+            except (PlaywrightError, AssertionError, ValueError, OSError) as exc:
                 last_err = str(exc)
         return None, last_err
 
@@ -491,8 +495,8 @@ class WorkflowRunner:
                 run_id=run.id,
                 extracted_items=extracted_items,
             )
-        except Exception as retry_exc:
-            mask_secrets(str(retry_exc), secret_values)
+        except (PlaywrightError, AssertionError, ValueError, OSError) as retry_exc:
+            logger.debug("Repaired step retry failed: %s", mask_secrets(str(retry_exc), secret_values))
             return False, active_root
 
         if step.action_type == "switch_frame":
@@ -555,13 +559,14 @@ class WorkflowRunner:
                 dialog_aria = await dialog.aria_snapshot()
                 body_aria = await page.locator("body").aria_snapshot()
                 return f"{dialog_aria}\n{body_aria}"
-        except Exception:
-            pass
+        except PlaywrightError as exc:
+            logger.debug("Modal ARIA snapshot fallback to body: %s", exc)
         return await page.locator("body").aria_snapshot()
 
     async def _capture_screenshot(self, page: Page, run_id: int, filename: str) -> str | None:
         try:
             png_bytes = await page.screenshot(full_page=True)
             return self._artifacts.save_bytes(run_id, filename, png_bytes)
-        except Exception:
+        except (PlaywrightError, OSError) as exc:
+            logger.debug("Screenshot capture failed: %s", exc)
             return None
