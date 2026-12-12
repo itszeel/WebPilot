@@ -1,0 +1,12 @@
+{
+  "name": "webpilot",
+  "private": true,
+  "scripts": {
+    "dev:frontend": "pnpm --filter frontend dev",
+    "dev:mock": "pnpm --filter mock-portal dev",
+    "build:extension": "pnpm --filter extension build",
+    "dev:extension": "pnpm --filter extension build --watch",
+    "dev:backend": "cd backend && uv run uvicorn app.main:app --reload --port 8000",
+    "dev": "pnpm -r --parallel --filter frontend --filter mock-portal dev"
+  }
+}
