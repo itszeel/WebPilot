@@ -6,7 +6,7 @@ import type {
   WorkflowDTO,
   WorkflowRunDTO,
 } from '@webpilot/shared'
-import { Activity, Bot, Database, ExternalLink, RefreshCw, Workflow } from 'lucide-react'
+import { Activity, Database, ExternalLink, RefreshCw, Workflow } from 'lucide-react'
 import { api } from '@/api/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -109,7 +109,7 @@ export function App() {
   const countFmt = new Intl.NumberFormat()
 
   return (
-    <div className="min-h-screen bg-background text-foreground lg:flex lg:h-screen lg:overflow-hidden">
+    <div className="min-h-screen bg-background text-foreground md:grid md:grid-cols-[232px_1fr]">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
@@ -117,29 +117,39 @@ export function App() {
         Skip to main content
       </a>
 
-      <aside className="flex w-full shrink-0 flex-col justify-between border-b border-sidebar-border bg-sidebar p-4 lg:h-screen lg:w-60 lg:border-r lg:border-b-0">
+      <aside className="flex flex-col justify-between border-b border-sidebar-border bg-sidebar p-4 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
         <div className="space-y-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <Bot className="h-4 w-4" aria-hidden="true" />
-              </div>
+              <svg
+                viewBox="0 0 32 32"
+                fill="none"
+                className="h-7 w-7 shrink-0"
+                aria-hidden="true"
+              >
+                <rect width="32" height="32" rx="8" fill="#171717" />
+                <path
+                  d="M9.5 10.5L23 15.2L16.8 17.5L14.5 23.5L9.5 10.5Z"
+                  stroke="#FFFFFF"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+                <circle cx="21.5" cy="10.5" r="2.2" fill="#0070F3" />
+              </svg>
               <div>
                 <div className="text-sm font-semibold tracking-tight text-foreground">WebPilot</div>
                 <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                   <span
                     aria-hidden="true"
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      error ? 'bg-red-500' : 'bg-emerald-500'
-                    }`}
+                    className={`h-1.5 w-1.5 rounded-full ${error ? 'bg-red-500' : 'bg-emerald-500'}`}
                   />
-                  <span>{error ? 'Offline' : 'Connected'}</span>
+                  <span>{error ? 'Offline' : 'Console'}</span>
                 </div>
               </div>
             </div>
             <Button
               size="icon-xs"
-              variant="outline"
+              variant="ghost"
               aria-label="Refresh workspace data"
               disabled={refreshing}
               onClick={() => void refreshAll()}
@@ -151,7 +161,10 @@ export function App() {
             </Button>
           </div>
 
-          <nav aria-label="Primary navigation" className="grid grid-cols-3 gap-1.5 lg:flex lg:flex-col">
+          <nav
+            aria-label="Primary navigation"
+            className="grid grid-cols-3 gap-1.5 md:flex md:flex-col"
+          >
             {navItems.map((item) => {
               const Icon = item.icon
               const active = section === item.id
@@ -168,10 +181,10 @@ export function App() {
                       : 'border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="flex min-w-0 items-center gap-2">
                     <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="lg:hidden">{item.shortLabel}</span>
-                    <span className="hidden truncate lg:inline">{item.label}</span>
+                    <span className="md:hidden">{item.shortLabel}</span>
+                    <span className="hidden truncate md:inline">{item.label}</span>
                   </span>
                   <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                     {countFmt.format(item.count)}
@@ -182,42 +195,27 @@ export function App() {
           </nav>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-sidebar-border pt-3 lg:flex-col lg:items-stretch">
-          <div className="hidden font-mono text-[10px] font-medium tracking-wider text-muted-foreground uppercase lg:block">
-            Live Sandboxes
-          </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-sidebar-border pt-3 md:flex-col md:items-stretch">
           <a
             href="http://localhost:5174"
             target="_blank"
             rel="noreferrer"
             className="flex flex-1 items-center justify-between rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-[#0070F3] hover:text-[#0070F3]"
           >
-            <span className="truncate">Mock Portal</span>
-            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          </a>
-          <a
-            href="http://localhost:5174/?broken=1"
-            target="_blank"
-            rel="noreferrer"
-            className="flex flex-1 items-center justify-between rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-[#0070F3] hover:text-[#0070F3]"
-          >
-            <span className="truncate font-mono text-[11px]">?broken=1 Demo</span>
-            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">Open Mock Portal</span>
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </a>
         </div>
       </aside>
 
-      <main
-        id="main-content"
-        className="flex min-w-0 flex-1 flex-col bg-background p-4 sm:p-6 lg:h-screen lg:overflow-hidden"
-      >
-        <div className="flex min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-4 self-center">
+      <main id="main-content" className="min-w-0 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto max-w-6xl space-y-5">
           {error && (
             <Alert
               role="status"
               aria-live="polite"
               variant="destructive"
-              className="shrink-0 border-red-200 bg-red-50 text-red-700"
+              className="border-red-200 bg-red-50 text-red-700"
             >
               <AlertDescription className="text-xs">{error}</AlertDescription>
             </Alert>

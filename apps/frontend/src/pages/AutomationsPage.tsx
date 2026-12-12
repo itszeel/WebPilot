@@ -122,10 +122,18 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
   const activeRunSummary = wfRuns.find((r) => r.id === selectedRunId) ?? wfRuns[0] ?? null
   const activeRunId = activeRunSummary?.id ?? null
 
+  const recommendedProfile =
+    profiles.find(
+      (p) =>
+        p.structured_data &&
+        ('contact_email' in p.structured_data || 'tax_id' in p.structured_data)
+    ) ?? profiles[0]
+
   const effectiveProfileId =
-    selectedProfileId !== undefined && profiles.some((p) => String(p.id) === selectedProfileId)
+    selectedProfileId !== undefined &&
+    (selectedProfileId === '' || profiles.some((p) => String(p.id) === selectedProfileId))
       ? selectedProfileId
-      : String(profiles[0]?.id ?? '')
+      : String(recommendedProfile?.id ?? '')
 
   useEffect(() => {
     if (!activeRunId) {
@@ -325,12 +333,12 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
   const execByStepId = new Map((runDetail?.step_executions ?? []).map((e) => [e.step_id, e]))
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Automations</h1>
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">Automations</h1>
           <p className="text-xs text-muted-foreground">
-            Run deterministic Playwright workflows, trigger fault injection, and inspect self-healing diffs.
+            Run deterministic Playwright workflows, trigger 1-click fault injection, and inspect self-healing.
           </p>
         </div>
         <Button size="sm" variant="outline" className="gap-1.5" onClick={() => openEditor()}>
@@ -344,7 +352,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
           role="status"
           aria-live="polite"
           variant="destructive"
-          className="shrink-0 border-red-200 bg-red-50 text-red-700"
+          className="border-red-200 bg-red-50 text-red-700"
         >
           <AlertDescription className="text-xs">{error}</AlertDescription>
         </Alert>
@@ -353,31 +361,30 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
         <Alert
           role="status"
           aria-live="polite"
-          className="shrink-0 border-emerald-200 bg-emerald-50 text-emerald-800"
+          className="border-emerald-200 bg-emerald-50 text-emerald-800"
         >
           <AlertDescription className="text-xs">{notice}</AlertDescription>
         </Alert>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-[310px_minmax(0,1fr)]">
-        <section
-          aria-label="Workflow list"
-          className="flex min-h-0 flex-col gap-2.5 lg:overflow-y-auto lg:pr-1"
-        >
-          <div className="shrink-0">
-            <Label htmlFor="workflow-search" className="sr-only">
-              Filter workflows
-            </Label>
-            <Input
-              id="workflow-search"
-              name="workflow_search"
-              autoComplete="off"
-              className="h-8 bg-card text-xs"
-              placeholder="Filter workflows…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
+        <section aria-label="Workflow list" className="space-y-2">
+          {workflows.length > 5 && (
+            <div>
+              <Label htmlFor="workflow-search" className="sr-only">
+                Filter workflows
+              </Label>
+              <Input
+                id="workflow-search"
+                name="workflow_search"
+                autoComplete="off"
+                className="h-8 bg-card text-xs"
+                placeholder="Filter workflows…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+          )}
 
           {filteredWorkflows.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-secondary p-4 text-center text-xs text-muted-foreground">
@@ -392,22 +399,19 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
                   key={wf.id}
                   type="button"
                   onClick={() => selectWorkflow(wf.id)}
-                  className={`w-full rounded-lg border p-3.5 text-left transition-colors ${
+                  className={`w-full rounded-lg border p-3 text-left transition-colors ${
                     active
                       ? 'border-[#0070F3] bg-[#EFF6FF]/60 shadow-2xs'
-                      : 'border-border bg-card hover:border-[#D4D4D8] hover:bg-secondary'
+                      : 'border-border bg-card hover:bg-secondary'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-semibold leading-snug text-foreground">
+                    <span className="text-xs font-medium leading-snug text-foreground">
                       {wf.name}
                     </span>
                     <Badge variant="outline" className="shrink-0 font-mono text-[10px] tabular-nums">
                       {numFmt.format(wf.steps.length)}
                     </Badge>
-                  </div>
-                  <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
-                    {wf.target_url}
                   </div>
                   {(hasCache || wf.schedule_enabled) && (
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -433,11 +437,8 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
         </section>
 
         {activeWf ? (
-          <section
-            aria-label="Workflow execution workbench"
-            className="flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:pr-1"
-          >
-            <Card className="shrink-0">
+          <section aria-label="Workflow execution workbench" className="min-w-0 space-y-4">
+            <Card>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">

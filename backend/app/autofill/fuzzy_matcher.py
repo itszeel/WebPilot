@@ -43,6 +43,10 @@ _ALIASES: dict[str, str] = {
     "ein": "tax_id",
     "vat": "tax_id",
     "vendortier": "vendor_tier",
+    "prioritysla": "priority_sla",
+    "sla": "priority_sla",
+    "agreeterms": "agree_terms",
+    "iconfirmvendoronboardingdetailsareaccurate": "agree_terms",
     "notes": "notes",
 }
 

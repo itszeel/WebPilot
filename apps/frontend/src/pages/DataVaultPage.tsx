@@ -188,9 +188,9 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 lg:overflow-y-auto lg:pr-1">
-      <div className="shrink-0 border-b border-border pb-3">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">Data &amp; Vault</h1>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight text-foreground">Data &amp; Vault</h1>
         <p className="text-xs text-muted-foreground">
           Manage structured JSON, CSV, or PDF profiles for autofill &amp; workflows, plus encrypted portal secrets.
         </p>
@@ -201,7 +201,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
           role="status"
           aria-live="polite"
           variant="destructive"
-          className="shrink-0 border-red-200 bg-red-50 text-red-700"
+          className="border-red-200 bg-red-50 text-red-700"
         >
           <AlertDescription className="text-xs">{error}</AlertDescription>
         </Alert>
@@ -210,13 +210,13 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
         <Alert
           role="status"
           aria-live="polite"
-          className="shrink-0 border-emerald-200 bg-emerald-50 text-emerald-800"
+          className="border-emerald-200 bg-emerald-50 text-emerald-800"
         >
           <AlertDescription className="text-xs">{notice}</AlertDescription>
         </Alert>
       )}
 
-      <Card className="shrink-0">
+      <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-sm">Import Document (JSON, CSV, or PDF)</CardTitle>
           <CardDescription className="text-xs">

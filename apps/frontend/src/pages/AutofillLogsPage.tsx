@@ -33,15 +33,15 @@ export function AutofillLogsPage({ logs }: Props) {
   const totalTokens = filteredLogs.reduce((acc, l) => acc + l.tokens_used, 0)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 lg:overflow-y-auto lg:pr-1">
-      <div className="shrink-0 border-b border-border pb-3">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">Extension Activity</h1>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight text-foreground">Extension Activity</h1>
         <p className="text-xs text-muted-foreground">
           Token-savings breakdown across Chrome MV3 Side Panel form inspections and injections.
         </p>
       </div>
 
-      <div className="grid shrink-0 gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="pb-3">
             <CardDescription className="text-xs">Autofill Runs</CardDescription>
@@ -71,7 +71,7 @@ export function AutofillLogsPage({ logs }: Props) {
         </Card>
       </div>
 
-      <Card className="flex min-h-0 flex-1 flex-col">
+      <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
           <div>
             <CardTitle className="text-sm">Injection History</CardTitle>
@@ -93,7 +93,7 @@ export function AutofillLogsPage({ logs }: Props) {
             />
           </div>
         </CardHeader>
-        <CardContent className="min-h-0 flex-1 overflow-auto">
+        <CardContent>
           {filteredLogs.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-secondary p-6 text-xs text-muted-foreground">
               <p className="font-medium text-foreground">No autofill injections recorded yet</p>

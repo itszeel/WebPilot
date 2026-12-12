@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AutofillMapResponse, FormField, MappedField, ProfileDTO } from '@webpilot/shared'
-import { AlertTriangle, CheckCircle2, RefreshCw, ScanSearch, Sparkles, Wand2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, RefreshCw, ScanSearch, Sparkles } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -79,7 +79,13 @@ export function SidePanelApp() {
           return
         }
       }
-      if (list[0]) setProfileId(String(list[0].id))
+      const preferred =
+        list.find(
+          (p) =>
+            p.structured_data &&
+            ('contact_email' in p.structured_data || 'tax_id' in p.structured_data)
+        ) ?? list[0]
+      if (preferred) setProfileId(String(preferred.id))
     } catch (err) {
       setError(
         err instanceof Error
@@ -234,13 +240,20 @@ export function SidePanelApp() {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <header className="shrink-0 border-b border-border bg-secondary px-4 py-3">
+    <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <header className="sticky top-0 z-10 border-b border-border bg-secondary px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </div>
+            <svg viewBox="0 0 32 32" fill="none" className="h-7 w-7 shrink-0" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="#171717" />
+              <path
+                d="M9.5 10.5L23 15.2L16.8 17.5L14.5 23.5L9.5 10.5Z"
+                stroke="#FFFFFF"
+                strokeWidth="2"
+                strokeLinejoin="round"
+              />
+              <circle cx="21.5" cy="10.5" r="2.2" fill="#0070F3" />
+            </svg>
             <div>
               <h1 className="text-sm font-semibold tracking-tight">WebPilot Autofill</h1>
               <p className="font-mono text-[11px] text-muted-foreground">Chrome MV3 Copilot</p>
@@ -316,7 +329,7 @@ export function SidePanelApp() {
         </Button>
       </section>
 
-      <main className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3" aria-live="polite">
+      <main className="flex-1 space-y-2.5 px-4 py-3" aria-live="polite">
         {error && (
           <Alert variant="destructive" className="border-red-200 bg-red-50 text-red-700">
             <AlertDescription className="text-xs">{error}</AlertDescription>
@@ -451,7 +464,7 @@ export function SidePanelApp() {
       </main>
 
       {fields.length > 0 && (
-        <footer className="shrink-0 border-t border-border bg-secondary px-4 py-3">
+        <footer className="sticky bottom-0 z-10 border-t border-border bg-secondary px-4 py-3">
           <Button
             size="sm"
             className="w-full"

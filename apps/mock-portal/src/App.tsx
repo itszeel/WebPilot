@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Building2, CheckCircle2, FileUp, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FileUp, ShieldAlert } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -68,9 +68,11 @@ export function App() {
       <div className="mx-auto max-w-4xl space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card px-5 py-4 shadow-2xs">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] text-[#0070F3]">
-              <Building2 className="h-4 w-4" aria-hidden="true" />
-            </div>
+            <svg viewBox="0 0 32 32" fill="none" className="h-9 w-9 shrink-0" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="#171717" />
+              <rect x="9" y="9" width="14" height="14" rx="3" stroke="#FFFFFF" strokeWidth="2" />
+              <path d="M13 14.5H19M13 18H17" stroke="#0070F3" strokeWidth="2" strokeLinecap="round" />
+            </svg>
             <div>
               <h1 className="text-base font-semibold tracking-tight text-foreground">
                 Vendor Onboarding Portal

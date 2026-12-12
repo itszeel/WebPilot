@@ -6,6 +6,17 @@ from sqlalchemy.orm import selectinload
 
 from app.db.models import Profile, Workflow, WorkflowStep
 
+_ACME_DEFAULT_DATA: dict[str, str] = {
+    "company_name": "Acme Robotics Inc.",
+    "contact_email": "billing@acmerobotics.io",
+    "invoice_date": "2026-12-12",
+    "vendor_tier": "Enterprise",
+    "priority_sla": "Priority (12h)",
+    "tax_id": "US-94-3829104",
+    "agree_terms": "true",
+    "notes": "Preferred hardware automation vendor.",
+}
+
 _SAUCEDEMO_LOCATORS: dict[int, list[dict[str, str]]] = {
     2: [{"strategy": "css", "value": "[data-test='username']"}, {"strategy": "css", "value": "#user-name"}],
     3: [{"strategy": "css", "value": "[data-test='password']"}, {"strategy": "css", "value": "#password"}],
@@ -25,14 +36,7 @@ async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> N
                         name="Acme Corp — Vendor Invoice Profile",
                         source_type="json",
                         raw_filename="acme_vendor.json",
-                        structured_data={
-                            "company_name": "Acme Robotics Inc.",
-                            "contact_email": "billing@acmerobotics.io",
-                            "invoice_date": "2026-12-12",
-                            "vendor_tier": "Enterprise",
-                            "tax_id": "US-94-3829104",
-                            "notes": "Preferred hardware automation vendor.",
-                        },
+                        structured_data=dict(_ACME_DEFAULT_DATA),
                     ),
                     Profile(
                         name="Jane Doe — Candidate Profile",
@@ -50,6 +54,8 @@ async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> N
                     ),
                 ]
             )
+        else:
+            await _upgrade_acme_profile(session)
 
         existing_wf = await session.scalar(select(Workflow.id).limit(1))
         if existing_wf is None:
@@ -60,6 +66,23 @@ async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> N
             await _upgrade_saucedemo_locators(session)
 
         await session.commit()
+
+
+async def _upgrade_acme_profile(session: AsyncSession) -> None:
+    """Ensure seeded Acme vendor profile includes all Mock Portal fields."""
+    acme = await session.scalar(
+        select(Profile).where(Profile.raw_filename == "acme_vendor.json")
+    )
+    if acme is None:
+        return
+    data = dict(acme.structured_data or {})
+    changed = False
+    for key, val in _ACME_DEFAULT_DATA.items():
+        if key not in data:
+            data[key] = val
+            changed = True
+    if changed:
+        acme.structured_data = data
 
 
 async def _upgrade_saucedemo_locators(session: AsyncSession) -> None:
