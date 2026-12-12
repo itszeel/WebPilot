@@ -71,6 +71,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
   const [overrideStrategy, setOverrideStrategy] = useState<LocatorStrategy>('css')
   const [overrideValue, setOverrideValue] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [editorError, setEditorError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const defaultWf = workflows.find((w) => w.target_url.includes('localhost:5174')) ?? workflows[0]
@@ -120,6 +121,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
 
   const openEditor = (wf?: WorkflowDTO) => {
     setError(null)
+    setEditorError(null)
     if (wf) {
       setEditingId(wf.id)
       setJsonText(
@@ -148,7 +150,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
   }
 
   const saveWorkflow = async () => {
-    setError(null)
+    setEditorError(null)
     try {
       const parsed = JSON.parse(jsonText) as unknown
       const saved =
@@ -159,7 +161,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
       setEditorOpen(false)
       await onRefresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid workflow JSON')
+      setEditorError(err instanceof Error ? err.message : 'Invalid workflow JSON')
     }
   }
 
@@ -235,7 +237,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
         </Alert>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[270px_1fr]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
         <div className="space-y-2">
           {workflows.map((wf) => {
             const active = wf.id === activeWf?.id
@@ -280,7 +282,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
         </div>
 
         {activeWf ? (
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <Card>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -515,7 +517,7 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
                               </Badge>
                             </div>
                             {exec.used_locator && (
-                              <div className="font-mono text-[11px] text-muted-foreground">
+                              <div className="break-all font-mono text-[11px] text-muted-foreground">
                                 {formatLocator(exec.used_locator)}
                               </div>
                             )}
@@ -563,10 +565,10 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
                           </div>
                           <p className="text-muted-foreground">{rep.reasoning}</p>
                           <div className="grid gap-2 sm:grid-cols-2">
-                            <div className="rounded border border-red-500/30 bg-red-500/10 p-2 font-mono text-[11px] text-red-300">
+                            <div className="min-w-0 break-all rounded border border-red-500/30 bg-red-500/10 p-2 font-mono text-[11px] text-red-300">
                               - {formatLocator(rep.old_locator)}
                             </div>
-                            <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-2 font-mono text-[11px] text-emerald-300">
+                            <div className="min-w-0 break-all rounded border border-emerald-500/30 bg-emerald-500/10 p-2 font-mono text-[11px] text-emerald-300">
                               + {formatLocator(rep.new_locator)}
                             </div>
                           </div>
@@ -647,6 +649,11 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
               Edit workflow step definitions, locator chains, and circuit-breaker overrides.
             </DialogDescription>
           </DialogHeader>
+          {editorError && (
+            <Alert variant="destructive" className="border-red-500/40 bg-red-500/10">
+              <AlertDescription className="text-xs">{editorError}</AlertDescription>
+            </Alert>
+          )}
           <Textarea
             className="h-80 font-mono text-xs"
             value={jsonText}

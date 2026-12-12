@@ -148,3 +148,49 @@ def test_artifact_store_saves_files_and_blocks_path_traversal(tmp_path: Path) ->
 
     with pytest.raises(ValueError):
         store.resolve_run_artifact(1, "runs/2/paused_step_1.png")
+
+
+@pytest.mark.asyncio
+async def test_init_db_upgrades_legacy_sqlite_workflow_runs(tmp_path: Path) -> None:
+    db_file = tmp_path / "legacy.db"
+    engine, session_factory = create_engine_and_sessionmaker(f"sqlite+aiosqlite:///{db_file}")
+
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            """
+            CREATE TABLE workflow_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workflow_id INTEGER NOT NULL,
+                profile_id INTEGER,
+                trigger_type VARCHAR(20) NOT NULL DEFAULT 'manual',
+                status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+                current_step_order INTEGER NOT NULL DEFAULT 1,
+                failure_count INTEGER NOT NULL DEFAULT 0,
+                tokens_used INTEGER NOT NULL DEFAULT 0,
+                started_at DATETIME,
+                finished_at DATETIME,
+                extracted_output JSON,
+                human_prompt TEXT
+            )
+            """
+        )
+
+    await init_db(engine)
+
+    async with engine.begin() as conn:
+        cols = (await conn.exec_driver_sql("PRAGMA table_info(workflow_runs)")).fetchall()
+        assert "target_url_override" in {row[1] for row in cols}
+
+    async with session_factory() as session:
+        wf = Workflow(name="Legacy Test", target_url="http://localhost:5174")
+        session.add(wf)
+        await session.flush()
+        run = WorkflowRun(
+            workflow_id=wf.id,
+            target_url_override="http://localhost:5174/?broken=1",
+        )
+        session.add(run)
+        await session.commit()
+        assert run.id is not None
+
+    await engine.dispose()

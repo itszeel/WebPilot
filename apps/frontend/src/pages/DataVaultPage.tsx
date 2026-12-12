@@ -17,8 +17,15 @@ interface Props {
 }
 
 interface KvRow {
+  id: string
   key: string
   value: string
+}
+
+function makeRowId(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random()}`
 }
 
 export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
@@ -48,6 +55,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
     }
     setEditName(activeProfile.name)
     const entries = Object.entries(activeProfile.structured_data || {}).map(([k, v]) => ({
+      id: makeRowId(),
       key: k,
       value: typeof v === 'string' ? v : JSON.stringify(v),
     }))
@@ -71,6 +79,36 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
       setError(err instanceof Error ? err.message : 'Upload failed')
     } finally {
       setUploading(false)
+    }
+  }
+
+  const toggleRawMode = () => {
+    setError(null)
+    if (!rawMode) {
+      const obj: Record<string, unknown> = {}
+      for (const r of rows) {
+        const cleanKey = r.key.trim()
+        if (cleanKey) obj[cleanKey] = r.value
+      }
+      setRawJson(JSON.stringify(obj, null, 2))
+      setRawMode(true)
+      return
+    }
+    try {
+      const parsed = JSON.parse(rawJson) as Record<string, unknown>
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new Error('Profile JSON must be an object')
+      }
+      setRows(
+        Object.entries(parsed).map(([k, v]) => ({
+          id: makeRowId(),
+          key: k,
+          value: typeof v === 'string' ? v : JSON.stringify(v),
+        }))
+      )
+      setRawMode(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid JSON')
     }
   }
 
@@ -169,8 +207,8 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
         </CardContent>
       </Card>
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
-        <Card>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <Card className="min-w-0">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -191,11 +229,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
               </div>
               {activeProfile && (
                 <div className="flex items-center gap-2">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setRawMode((prev) => !prev)}
-                  >
+                  <Button size="xs" variant="outline" onClick={toggleRawMode}>
                     {rawMode ? 'Table View' : 'Raw JSON'}
                   </Button>
                   <Button
@@ -232,7 +266,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
               ) : (
                 <div className="space-y-2">
                   {rows.map((row, idx) => (
-                    <div key={`${idx}-${row.key}`} className="grid grid-cols-[1fr_1.4fr_auto] gap-2">
+                    <div key={row.id} className="grid grid-cols-[1fr_1.4fr_auto] gap-2">
                       <Input
                         className="h-8 font-mono text-xs"
                         placeholder="field_key"
@@ -268,7 +302,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
                     size="xs"
                     variant="outline"
                     className="gap-1"
-                    onClick={() => setRows((prev) => [...prev, { key: '', value: '' }])}
+                    onClick={() => setRows((prev) => [...prev, { id: makeRowId(), key: '', value: '' }])}
                   >
                     <Plus className="h-3 w-3" />
                     Add Field
