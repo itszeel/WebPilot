@@ -78,7 +78,7 @@ export function App() {
             </Button>
           </div>
 
-          <nav className="flex gap-1.5 overflow-x-auto md:flex-col">
+          <nav className="grid grid-cols-3 gap-1.5 md:flex md:flex-col">
             {navItems.map((item) => {
               const Icon = item.icon
               const active = section === item.id
@@ -87,17 +87,17 @@ export function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className={`flex shrink-0 items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium transition ${
+                  className={`flex items-center justify-between gap-1 rounded-md px-2 py-2 text-xs font-medium transition ${
                     active
                       ? 'bg-primary/15 text-[#828FFF] ring-1 ring-primary/30'
                       : 'text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
                   }`}
                 >
-                  <span className="flex items-center gap-2">
-                    <Icon className="h-3.5 w-3.5" />
-                    {item.label}
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{item.label}</span>
                   </span>
-                  <span className="ml-2 font-mono text-[10px] opacity-75">{item.count}</span>
+                  <span className="shrink-0 font-mono text-[10px] opacity-75">{item.count}</span>
                 </button>
               )
             })}

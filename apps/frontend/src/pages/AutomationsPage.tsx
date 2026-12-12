@@ -73,7 +73,8 @@ export function AutomationsPage({ workflows, runs, profiles, onRefresh }: Props)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const activeWf = workflows.find((w) => w.id === selectedWfId) ?? workflows[0] ?? null
+  const defaultWf = workflows.find((w) => w.target_url.includes('localhost:5174')) ?? workflows[0]
+  const activeWf = workflows.find((w) => w.id === selectedWfId) ?? defaultWf ?? null
   const wfRuns = activeWf ? runs.filter((r) => r.workflow_id === activeWf.id) : []
   const activeRunSummary = wfRuns.find((r) => r.id === selectedRunId) ?? wfRuns[0] ?? null
   const activeRunId = activeRunSummary?.id ?? null

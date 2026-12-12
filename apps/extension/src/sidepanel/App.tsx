@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AutofillMapResponse, FormField, MappedField, ProfileDTO } from '@webpilot/shared'
-import { CheckCircle2, RefreshCw, ScanSearch, Sparkles, Wand2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, RefreshCw, ScanSearch, Sparkles, Wand2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 
 const API_BASE = 'http://127.0.0.1:8000'
 
@@ -22,18 +21,22 @@ export function SidePanelApp() {
   const [injectionResults, setInjectionResults] = useState<
     Record<string, { ok: boolean; error?: string }>
   >({})
+  const [warningMsg, setWarningMsg] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const hasChrome = typeof chrome !== 'undefined'
+
   const loadProfiles = useCallback(async () => {
     try {
+      setError(null)
       const res = await fetch(`${API_BASE}/api/profiles`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const list = (await res.json()) as ProfileDTO[]
       setProfiles(list)
 
-      if (chrome.storage?.local) {
+      if (hasChrome && chrome.storage?.local) {
         const stored = await chrome.storage.local.get(['selectedProfileId'])
         const saved = typeof stored.selectedProfileId === 'string' ? stored.selectedProfileId : ''
         if (saved && list.some((p) => String(p.id) === saved)) {
@@ -45,22 +48,23 @@ export function SidePanelApp() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cannot reach WebPilot backend on port 8000')
     }
-  }, [])
+  }, [hasChrome])
 
   useEffect(() => {
     void loadProfiles()
+    if (!hasChrome || !chrome.runtime?.onMessage) return
     const listener = (msg: { action?: string }) => {
       if (msg?.action === 'STEP_FIELDS_CHANGED') {
         setStepChanged(true)
       }
     }
-    chrome.runtime?.onMessage?.addListener(listener)
-    return () => chrome.runtime?.onMessage?.removeListener(listener)
-  }, [loadProfiles])
+    chrome.runtime.onMessage.addListener(listener)
+    return () => chrome.runtime.onMessage.removeListener(listener)
+  }, [hasChrome, loadProfiles])
 
   const selectProfile = (nextId: string) => {
     setProfileId(nextId)
-    if (chrome.storage?.local) {
+    if (hasChrome && chrome.storage?.local) {
       void chrome.storage.local.set({ selectedProfileId: nextId })
     }
   }
@@ -69,11 +73,15 @@ export function SidePanelApp() {
     if (!profileId) return
     setBusy(true)
     setError(null)
+    setWarningMsg(null)
     setStatusMsg(null)
     setInjectionResults({})
     setStepChanged(false)
 
     try {
+      if (!hasChrome || !chrome.tabs) {
+        throw new Error('Open this Side Panel inside Chrome to inspect the active tab.')
+      }
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
       if (!tab?.id) throw new Error('No active browser tab found')
 
@@ -99,6 +107,7 @@ export function SidePanelApp() {
 
       const mapped = (await res.json()) as AutofillMapResponse
       setFields(mapped.mapped_fields)
+      setWarningMsg(mapped.warning ?? null)
       setStats({
         fuzzy: mapped.fuzzy_matched_count,
         ai: mapped.ai_matched_count,
@@ -122,6 +131,9 @@ export function SidePanelApp() {
     setError(null)
     setStatusMsg(null)
     try {
+      if (!hasChrome || !chrome.tabs) {
+        throw new Error('Open this Side Panel inside Chrome to inject values.')
+      }
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
       if (!tab?.id) throw new Error('No active browser tab found')
 
@@ -144,7 +156,7 @@ export function SidePanelApp() {
       const failCount = resp.results.length - okCount
       setStatusMsg(
         failCount > 0
-          ? `Injected ${okCount}/${toInject.length} fields (${failCount} failed — review inline errors).`
+          ? `Injected ${okCount}/${toInject.length} fields (${failCount} failed — check inline errors).`
           : `Injected ${okCount}/${toInject.length} fields cleanly.`
       )
 
@@ -170,33 +182,64 @@ export function SidePanelApp() {
     }
   }
 
+  const currentStep = statusMsg ? 3 : fields.length > 0 ? 3 : profileId ? 2 : 1
+
   return (
-    <div className="min-h-screen bg-background p-4 text-foreground">
-      <div className="mx-auto max-w-md space-y-4">
+    <div className="min-h-screen bg-background p-3.5 text-foreground">
+      <div className="mx-auto max-w-md space-y-3.5">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
               <Wand2 className="h-3.5 w-3.5" />
             </div>
-            <span className="text-sm font-semibold tracking-tight">WebPilot Autofill</span>
+            <div>
+              <div className="text-sm font-semibold tracking-tight">WebPilot Autofill</div>
+              <div className="font-mono text-[10px] text-muted-foreground">MV3 Copilot</div>
+            </div>
           </div>
           <Button size="icon-xs" variant="ghost" onClick={() => void loadProfiles()}>
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
         </header>
 
-        <Separator />
+        <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+          {[
+            { step: 1, label: '1. Profile' },
+            { step: 2, label: '2. Inspect' },
+            { step: 3, label: '3. Fill' },
+          ].map((item) => (
+            <div
+              key={item.step}
+              className={`rounded-md border px-2 py-1 text-center ${
+                currentStep === item.step
+                  ? 'border-primary/60 bg-primary/15 text-[#828FFF]'
+                  : currentStep > item.step
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-border bg-card text-muted-foreground'
+              }`}
+            >
+              {item.label}
+            </div>
+          ))}
+        </div>
 
         {error && (
-          <Alert variant="destructive">
+          <Alert variant="destructive" className="border-red-500/40 bg-red-500/10">
             <AlertDescription className="text-xs">{error}</AlertDescription>
           </Alert>
         )}
 
+        {warningMsg && (
+          <Alert className="border-amber-500/40 bg-amber-500/10">
+            <AlertTriangle className="h-4 w-4 text-amber-400" />
+            <AlertDescription className="text-xs text-amber-200">{warningMsg}</AlertDescription>
+          </Alert>
+        )}
+
         {stepChanged && (
-          <Alert>
-            <AlertDescription className="flex items-center justify-between text-xs">
-              <span>New step fields detected — Re-inspect</span>
+          <Alert className="border-primary/40 bg-primary/10">
+            <AlertDescription className="flex items-center justify-between gap-2 text-xs">
+              <span>New step fields detected</span>
               <Button size="xs" variant="outline" onClick={() => void inspectAndMap()}>
                 Re-inspect
               </Button>
@@ -205,32 +248,36 @@ export function SidePanelApp() {
         )}
 
         {statusMsg && (
-          <Alert>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            <AlertDescription className="text-xs">{statusMsg}</AlertDescription>
+          <Alert className="border-emerald-500/40 bg-emerald-500/10">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            <AlertDescription className="text-xs text-emerald-200">{statusMsg}</AlertDescription>
           </Alert>
         )}
 
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm">Source Profile</CardTitle>
+            <CardTitle className="text-sm">1. Pick Source Profile</CardTitle>
             <CardDescription className="text-xs">
-              Fuzzy-matched locally first; schema-only Gemini mapping for ambiguous fields.
+              Matches locally at 0 tokens first; schema-only Gemini fallback for ambiguous fields.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1">
-              <Label className="text-xs">Selected Profile</Label>
+              <Label className="text-xs">Active Profile</Label>
               <select
                 value={profileId}
                 onChange={(e) => selectProfile(e.target.value)}
-                className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                className="h-8 w-full rounded-md border border-input bg-secondary px-2 text-xs text-foreground"
               >
-                {profiles.map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name} ({p.source_type})
-                  </option>
-                ))}
+                {profiles.length === 0 ? (
+                  <option value="">No profiles loaded</option>
+                ) : (
+                  profiles.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name} ({p.source_type})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
             <Button
@@ -240,7 +287,7 @@ export function SidePanelApp() {
               onClick={() => void inspectAndMap()}
             >
               <ScanSearch className="h-3.5 w-3.5" />
-              {busy ? 'Inspecting...' : 'Inspect Active Form'}
+              {busy ? 'Inspecting...' : '2. Inspect Active Form'}
             </Button>
           </CardContent>
         </Card>
@@ -249,18 +296,21 @@ export function SidePanelApp() {
           <Card>
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between">
-                <CardTitle className="text-sm">Review &amp; Edit Mappings</CardTitle>
+                <CardTitle className="text-sm">3. Review &amp; Inject</CardTitle>
                 <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
-                  <Sparkles className="h-3 w-3" />
+                  <Sparkles className="h-3 w-3 text-[#828FFF]" />
                   {stats.tokens} tok
                 </span>
               </div>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-2.5">
               {fields.map((field) => (
-                <div key={field.field_id} className="space-y-1.5 rounded-md border border-border p-2.5">
+                <div
+                  key={field.field_id}
+                  className="space-y-1.5 rounded-md border border-border bg-secondary/40 p-2.5"
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-xs font-medium">
+                    <label className="flex min-w-0 items-center gap-2 text-xs font-medium">
                       <input
                         type="checkbox"
                         checked={Boolean(selected[field.field_id])}
@@ -270,12 +320,21 @@ export function SidePanelApp() {
                       />
                       <span className="truncate">{field.label}</span>
                     </label>
-                    <Badge variant="outline" className="font-mono text-[10px]">
+                    <Badge
+                      variant="outline"
+                      className={`shrink-0 font-mono text-[10px] ${
+                        field.method === 'fuzzy'
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                          : field.method === 'ai'
+                            ? 'border-primary/50 bg-primary/15 text-[#828FFF]'
+                            : 'text-muted-foreground'
+                      }`}
+                    >
                       {field.method === 'fuzzy'
-                        ? 'Fuzzy (0 tok)'
+                        ? '0 tok'
                         : field.method === 'ai'
-                          ? `AI (${field.confidence})`
-                          : 'Unmapped'}
+                          ? `AI ${field.confidence}`
+                          : 'Manual'}
                     </Badge>
                   </div>
                   <Input
@@ -293,7 +352,7 @@ export function SidePanelApp() {
                     }}
                   />
                   {injectionResults[field.field_id] && !injectionResults[field.field_id].ok && (
-                    <div className="text-[11px] text-destructive">
+                    <div className="text-[11px] text-red-400">
                       {injectionResults[field.field_id].error || 'Injection failed'}
                     </div>
                   )}
