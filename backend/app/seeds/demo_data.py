@@ -64,6 +64,7 @@ async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> N
             _add_saucedemo_workflow(session)
         else:
             await _upgrade_saucedemo_locators(session)
+            await _upgrade_mock_portal_timeouts(session)
 
         await session.commit()
 
@@ -83,6 +84,20 @@ async def _upgrade_acme_profile(session: AsyncSession) -> None:
             changed = True
     if changed:
         acme.structured_data = data
+
+
+async def _upgrade_mock_portal_timeouts(session: AsyncSession) -> None:
+    """Keep Mock Portal SPA form steps snappy so ?broken=1 heals quickly."""
+    wf = await session.scalar(
+        select(Workflow)
+        .where(Workflow.session_name == "mock_portal")
+        .options(selectinload(Workflow.steps))
+    )
+    if wf is None:
+        return
+    for step in wf.steps:
+        if 2 <= step.step_order <= 9 and (step.timeout_ms is None or step.timeout_ms > 1200):
+            step.timeout_ms = 1200
 
 
 async def _upgrade_saucedemo_locators(session: AsyncSession) -> None:
@@ -184,6 +199,7 @@ def _add_mock_portal_workflow(session: AsyncSession) -> None:
             action_type=action,
             locator_chain=locators,
             input_template=tmpl,
+            timeout_ms=1200 if 2 <= order <= 9 else None,
         )
         for order, name, action, locators, tmpl in wf_steps
     ]

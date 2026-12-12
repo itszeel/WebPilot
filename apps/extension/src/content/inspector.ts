@@ -133,6 +133,30 @@ export function inspectActiveForm(): FormField[] {
   return out
 }
 
+export function hasVisibleBlockingModal(): boolean {
+  const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"]')
+  return Array.from(dialogs).some((d) => {
+    const style = window.getComputedStyle(d)
+    const rect = d.getBoundingClientRect()
+    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
+  })
+}
+
+export async function dismissBlockingModal(): Promise<boolean> {
+  const dialogs = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"]')
+  )
+  for (const dlg of dialogs) {
+    const btn = dlg.querySelector<HTMLElement>('button, [role="button"]')
+    if (btn) {
+      btn.click()
+      await new Promise((r) => setTimeout(r, 280))
+      return true
+    }
+  }
+  return false
+}
+
 export function observeStepChanges(onStepChanged: () => void): () => void {
   let timer: number | undefined
   let lastCount = document.querySelectorAll(FIELD_SELECTOR).length

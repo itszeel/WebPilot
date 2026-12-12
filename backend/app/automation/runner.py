@@ -327,13 +327,22 @@ class WorkflowRunner:
             except Exception as exc:  # noqa: BLE001 - safety net ensures run never wedges in RUNNING
                 run.status = "FAILED"
                 run.finished_at = datetime.now(UTC)
-                run.human_prompt = mask_secrets(str(exc), secret_values)
+                msg = str(exc)
+                if "Target page, context or browser has been closed" in msg:
+                    msg = (
+                        "Automated Chromium window was closed before the run completed. "
+                        "Trigger the run again and leave the browser window open until it finishes."
+                    )
+                run.human_prompt = mask_secrets(msg, secret_values)
                 await session.commit()
                 await self._emit(event_callback, {"run_id": run_id, "status": "FAILED"})
                 return run
             finally:
                 self._takeover.clear(run_id)
-                await context.close()
+                try:
+                    await context.close()
+                except PlaywrightError:
+                    pass
 
     @staticmethod
     def _resolve_template(
@@ -397,6 +406,13 @@ class WorkflowRunner:
 
         last_err = "Unknown locator error"
         for spec in chain:
+            effective_timeout = timeout_ms
+            try:
+                dialog_visible = await page.locator("[role='dialog'], [aria-modal='true']").first.is_visible()
+                if dialog_visible and await resolve_playwright_locator(active_root, spec).count() == 0:
+                    effective_timeout = min(timeout_ms, 1200)
+            except PlaywrightError:
+                pass
             try:
                 await self._execute_action(
                     page=page,
@@ -404,7 +420,7 @@ class WorkflowRunner:
                     action_type=step.action_type,
                     spec=spec,
                     resolved_input=resolved_input,
-                    timeout_ms=timeout_ms,
+                    timeout_ms=effective_timeout,
                     run_id=run_id,
                     extracted_items=extracted_items,
                 )

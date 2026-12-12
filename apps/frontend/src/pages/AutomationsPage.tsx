@@ -122,6 +122,7 @@ export function AutomationsPage({
 }: Props) {
   const [selectedWfId, setSelectedWfId] = useState<number | null>(() => readNumParam('wf'))
   const [selectedRunId, setSelectedRunId] = useState<number | null>(() => readNumParam('run'))
+  const [selectedStepId, setSelectedStepId] = useState<number | null>(null)
   const [selectedProfileId, setSelectedProfileId] = useState<string | undefined>(undefined)
   const [runDetail, setRunDetail] = useState<WorkflowRunDTO | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -238,6 +239,7 @@ export function AutomationsPage({
   const selectWorkflow = (wfId: number) => {
     setSelectedWfId(wfId)
     setSelectedRunId(null)
+    setSelectedStepId(null)
     setNotice(null)
     setUrlSelection(wfId, null)
   }
@@ -395,8 +397,19 @@ export function AutomationsPage({
           const { stepMeta, exec } = row.original
           const loc = exec?.used_locator || stepMeta.healed_locator || stepMeta.locator_chain[0]
           return (
-            <div className="min-w-0 space-y-0.5">
-              <div className="text-xs font-medium text-foreground">{stepMeta.name}</div>
+            <button
+              type="button"
+              onClick={() => {
+                if (stepMeta.id !== undefined) {
+                  const id = stepMeta.id
+                  setSelectedStepId((prev) => (prev === id ? null : id))
+                }
+              }}
+              className="w-full min-w-0 space-y-0.5 text-left"
+            >
+              <div className="text-xs font-medium text-foreground hover:text-[#0070F3]">
+                {stepMeta.name}
+              </div>
               {loc && (
                 <div className="[overflow-wrap:anywhere] font-mono text-[11px] text-muted-foreground">
                   {formatLocator(loc)}
@@ -405,7 +418,7 @@ export function AutomationsPage({
               {exec?.error_message && (
                 <div className="text-[11px] text-red-700">{exec.error_message}</div>
               )}
-            </div>
+            </button>
           )
         },
       },
@@ -780,15 +793,15 @@ export function AutomationsPage({
 
           {/* 4. Organized 7 : 5 Execution Pipeline Table + Side Inspector */}
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-            <Card className="min-w-0 bg-card shadow-2xs xl:col-span-7">
+            <Card className="min-w-0 overflow-hidden bg-card shadow-2xs xl:col-span-7">
               <CardHeader className="border-b border-border pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <CardTitle className="text-sm">Execution Pipeline</CardTitle>
                     <CardDescription className="text-xs">
                       {runDetail
-                        ? `Run #${runDetail.id} live step status and resolved selectors.`
-                        : 'Baseline workflow steps executed deterministically at 0 tokens.'}
+                        ? `Run #${runDetail.id} live step status — click any step to inspect selectors.`
+                        : 'Click any step row to inspect baseline selectors, or launch a run above.'}
                     </CardDescription>
                   </div>
                   {runDetail && (
@@ -807,11 +820,13 @@ export function AutomationsPage({
                   columns={pipelineColumns}
                   caption="Workflow execution step pipeline"
                   getRowClassName={(r) =>
-                    r.activeRunning
-                      ? 'bg-[#EFF6FF]/60'
-                      : r.exec?.status === 'FAILED'
-                        ? 'bg-red-50/40'
-                        : ''
+                    r.stepMeta.id !== undefined && r.stepMeta.id === selectedStepId
+                      ? 'bg-[#EFF6FF]'
+                      : r.activeRunning
+                        ? 'bg-[#EFF6FF]/60'
+                        : r.exec?.status === 'FAILED'
+                          ? 'bg-red-50/40'
+                          : ''
                   }
                   emptyState={
                     <div className="py-10 text-center text-xs text-muted-foreground">
@@ -827,11 +842,49 @@ export function AutomationsPage({
                 <CardHeader className="border-b border-border pb-3">
                   <CardTitle className="text-sm">Run Inspector &amp; History</CardTitle>
                   <CardDescription className="text-xs">
-                    Inspect run telemetry, Human Takeover controls, and AI repair diffs.
+                    Inspect step nodes, Human Takeover controls, and AI repair diffs.
                   </CardDescription>
                 </CardHeader>
 
                 <CardContent className="space-y-4 pt-4">
+                  {selectedStepId !== null &&
+                    (() => {
+                      const row = pipelineRows.find((r) => r.stepMeta.id === selectedStepId)
+                      if (!row) return null
+                      const { stepMeta, exec } = row
+                      return (
+                        <div className="space-y-2 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF]/50 p-3 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground">
+                              Step {stepMeta.step_order}: {stepMeta.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedStepId(null)}
+                              className="text-[11px] font-medium text-[#0070F3] hover:underline"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                          <div className="[overflow-wrap:anywhere] rounded border border-border bg-white p-2 font-mono text-[11px] text-muted-foreground">
+                            Primary: {formatLocator(stepMeta.locator_chain[0])}
+                          </div>
+                          {stepMeta.healed_locator && (
+                            <div className="[overflow-wrap:anywhere] rounded border border-emerald-200 bg-emerald-50 p-2 font-mono text-[11px] text-emerald-800">
+                              Healed: {formatLocator(stepMeta.healed_locator)}
+                            </div>
+                          )}
+                          {stepMeta.healed_pre_actions && stepMeta.healed_pre_actions.length > 0 && (
+                            <div className="[overflow-wrap:anywhere] rounded border border-border bg-white p-2 font-mono text-[11px] text-foreground">
+                              Pre-action: {formatLocator(stepMeta.healed_pre_actions[0])}
+                            </div>
+                          )}
+                          {exec?.error_message && (
+                            <div className="text-[11px] text-red-700">{exec.error_message}</div>
+                          )}
+                        </div>
+                      )
+                    })()}
                   {wfRuns.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-1.5" aria-label="Recent runs">
                       {wfRuns.slice(0, 8).map((r) => (

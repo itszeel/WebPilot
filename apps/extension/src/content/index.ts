@@ -1,5 +1,10 @@
 import { injectFormValues, type InjectionPayloadItem } from './injector'
-import { inspectActiveForm, observeStepChanges } from './inspector'
+import {
+  dismissBlockingModal,
+  hasVisibleBlockingModal,
+  inspectActiveForm,
+  observeStepChanges,
+} from './inspector'
 
 declare global {
   interface Window {
@@ -19,10 +24,24 @@ if (!window.__wpContentInitialized) {
       const fields = inspectActiveForm()
       sendResponse({
         fields,
+        modal_blocking: hasVisibleBlockingModal(),
         page_url: window.location.href,
         page_title: document.title,
       })
       return false
+    }
+
+    if (request?.action === 'DISMISS_MODAL_AND_INSPECT') {
+      void dismissBlockingModal().then(() => {
+        const fields = inspectActiveForm()
+        sendResponse({
+          fields,
+          modal_blocking: hasVisibleBlockingModal(),
+          page_url: window.location.href,
+          page_title: document.title,
+        })
+      })
+      return true
     }
 
     if (request?.action === 'INJECT_VALUES') {

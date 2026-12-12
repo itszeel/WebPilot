@@ -11,6 +11,7 @@ const API_BASE = 'http://127.0.0.1:8000'
 
 interface InspectedFormPayload {
   fields: FormField[]
+  modal_blocking?: boolean
   page_url: string
   page_title: string
 }
@@ -21,14 +22,17 @@ async function queryActiveTab(): Promise<chrome.tabs.Tab> {
   return tab
 }
 
-async function inspectTabWithFallback(tab: chrome.tabs.Tab): Promise<InspectedFormPayload> {
+async function inspectTabWithFallback(
+  tab: chrome.tabs.Tab,
+  action: 'INSPECT_FORM' | 'DISMISS_MODAL_AND_INSPECT' = 'INSPECT_FORM'
+): Promise<InspectedFormPayload> {
   if (!tab.id) throw new Error('No active browser tab found.')
   if (tab.url && /^(chrome|edge|about|chrome-extension):/i.test(tab.url)) {
     throw new Error('Open a web form (such as http://localhost:5174) before inspecting.')
   }
   try {
     return (await chrome.tabs.sendMessage(tab.id, {
-      action: 'INSPECT_FORM',
+      action,
     })) as InspectedFormPayload
   } catch {
     if (!chrome.scripting?.executeScript) {
@@ -39,7 +43,7 @@ async function inspectTabWithFallback(tab: chrome.tabs.Tab): Promise<InspectedFo
       files: ['content.js'],
     })
     return (await chrome.tabs.sendMessage(tab.id, {
-      action: 'INSPECT_FORM',
+      action,
     })) as InspectedFormPayload
   }
 }
@@ -49,6 +53,7 @@ export function SidePanelApp() {
   const [profileId, setProfileId] = useState<string>('')
   const [fields, setFields] = useState<MappedField[]>([])
   const [hasInspected, setHasInspected] = useState(false)
+  const [modalBlocking, setModalBlocking] = useState(false)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [pageMeta, setPageMeta] = useState({ url: '', title: '' })
   const [stats, setStats] = useState({ fuzzy: 0, ai: 0, tokens: 0 })
@@ -114,7 +119,7 @@ export function SidePanelApp() {
     }
   }
 
-  const inspectAndMap = async () => {
+  const inspectAndMap = async (dismissModal = false) => {
     if (!profileId) return
     setBusyAction('inspect')
     setError(null)
@@ -128,8 +133,12 @@ export function SidePanelApp() {
         throw new Error('Open this Side Panel inside Chrome to inspect the active tab.')
       }
       const tab = await queryActiveTab()
-      const inspected = await inspectTabWithFallback(tab)
+      const inspected = await inspectTabWithFallback(
+        tab,
+        dismissModal ? 'DISMISS_MODAL_AND_INSPECT' : 'INSPECT_FORM'
+      )
       setHasInspected(true)
+      setModalBlocking(Boolean(inspected.modal_blocking))
       setPageMeta({ url: inspected.page_url, title: inspected.page_title })
 
       if (inspected.fields.length === 0) {
@@ -373,12 +382,28 @@ export function SidePanelApp() {
         )}
 
         {hasInspected && fields.length === 0 && !error && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-            <p className="font-medium">No editable form fields found</p>
-            <p className="mt-1 text-amber-800">
-              Dismiss any popup notice on the page or advance to an active form step, then click
-              Inspect Active Form again.
+          <div className="space-y-2.5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+            <p className="font-medium">
+              {modalBlocking
+                ? 'Blocking modal detected on the page'
+                : 'No editable form fields found'}
             </p>
+            <p className="text-amber-800">
+              {modalBlocking
+                ? 'A dialog overlay is hiding the form controls (e.g. ?broken=1 notice). Dismiss it automatically and inspect again.'
+                : 'Dismiss any popup notice on the page or advance to an active form step, then click Inspect Active Form again.'}
+            </p>
+            {modalBlocking && (
+              <Button
+                size="xs"
+                variant="outline"
+                className="border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+                disabled={busyAction !== null}
+                onClick={() => void inspectAndMap(true)}
+              >
+                Dismiss Modal &amp; Inspect
+              </Button>
+            )}
           </div>
         )}
 
