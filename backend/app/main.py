@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -43,10 +44,19 @@ def create_app(
         await seed_demo_data(session_factory)
 
         secret_key = resolved_settings.env.webpilot_secret_key.strip()
-        if not secret_key:
+        if not secret_key or secret_key == "paste_generated_fernet_key_here":
+            logging.getLogger(__name__).warning(
+                "WEBPILOT_SECRET_KEY unset/placeholder; generating ephemeral Fernet key."
+            )
             secret_key = Fernet.generate_key().decode("utf-8")
 
-        cipher = SecretCipher(secret_key)
+        try:
+            cipher = SecretCipher(secret_key)
+        except ValueError:
+            logging.getLogger(__name__).warning(
+                "WEBPILOT_SECRET_KEY invalid; generating ephemeral Fernet key."
+            )
+            cipher = SecretCipher(Fernet.generate_key().decode("utf-8"))
         artifacts = ArtifactStore(resolved_settings.artifacts_dir)
         llm_factory = LLMClientFactory(resolved_settings)
         healer = healer_override or SelfHealer(llm_factory, resolved_settings)

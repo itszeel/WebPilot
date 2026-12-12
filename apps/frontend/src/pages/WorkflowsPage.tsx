@@ -60,8 +60,11 @@ export function WorkflowsPage({ workflows, profiles, onRefresh, onRunStarted }: 
             description: wf.description,
             target_url: wf.target_url,
             session_name: wf.session_name,
+            headless: wf.headless,
             schedule_cron: wf.schedule_cron,
             schedule_enabled: wf.schedule_enabled,
+            max_step_repairs: wf.max_step_repairs,
+            max_run_failures: wf.max_run_failures,
             steps: wf.steps,
           },
           null,
@@ -94,15 +97,11 @@ export function WorkflowsPage({ workflows, profiles, onRefresh, onRunStarted }: 
   const toggleSchedule = async (wf: WorkflowDTO) => {
     setError(null)
     try {
-      await api.updateWorkflow(wf.id, {
-        name: wf.name,
-        description: wf.description,
-        target_url: wf.target_url,
-        session_name: wf.session_name,
-        schedule_cron: wf.schedule_cron || '*/15 * * * *',
-        schedule_enabled: !wf.schedule_enabled,
-        steps: wf.steps,
-      })
+      await api.toggleSchedule(
+        wf.id,
+        !wf.schedule_enabled,
+        wf.schedule_cron || '*/15 * * * *'
+      )
       await onRefresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to toggle schedule')
@@ -114,7 +113,8 @@ export function WorkflowsPage({ workflows, profiles, onRefresh, onRunStarted }: 
     setError(null)
     try {
       const pidRaw = selectedProfiles[wf.id]
-      const pid = pidRaw ? Number(pidRaw) : profiles[0]?.id ?? null
+      const pid =
+        pidRaw === undefined ? (profiles[0]?.id ?? null) : pidRaw ? Number(pidRaw) : null
       const run = await api.triggerRun(wf.id, pid)
       onRunStarted(run.id)
     } catch (err) {

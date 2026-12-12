@@ -197,7 +197,11 @@ importers:
         specifier: ^8.4.0
         version: 8.4.2(@types/node@26.6.12)(jiti@2.7.0)
 
-  packages/shared: {}
+  packages/shared:
+    devDependencies:
+      typescript:
+        specifier: ~7.0.2
+        version: 7.0.2
 
 packages:
 

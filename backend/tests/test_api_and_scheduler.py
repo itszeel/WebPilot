@@ -86,9 +86,28 @@ async def test_api_endpoints_secrets_validation_and_scheduler(tmp_path: Path) ->
             )
             assert good_wf.status_code == 201
 
-            # Path traversal blocked on artifact endpoint
+            # Path traversal & cross-run/session escape blocked on artifact endpoint
             trav = await client.get("/api/workflows/runs/1/artifacts/%2e%2e%2f%2e%2e%2f.env")
             assert trav.status_code in {403, 404}
+            sess_escape = await client.get(
+                "/api/workflows/runs/1/artifacts/%2e%2e%2fsessions%2fmock_portal.json"
+            )
+            assert sess_escape.status_code == 403
+            cross_run = await client.get(
+                "/api/workflows/runs/1/artifacts/runs/2/paused_step_1.png"
+            )
+            assert cross_run.status_code == 403
+
+            # PATCH /schedule preserves step IDs and workflow overrides
+            wf_data = good_wf.json()
+            orig_step_id = wf_data["steps"][0]["id"]
+            sched_resp = await client.patch(
+                f"/api/workflows/{wf_data['id']}/schedule",
+                json={"schedule_enabled": True, "schedule_cron": "*/10 * * * *"},
+            )
+            assert sched_resp.status_code == 200
+            assert sched_resp.json()["schedule_enabled"] is True
+            assert sched_resp.json()["steps"][0]["id"] == orig_step_id
 
             # Seeded profiles exist and autofill/map resolves fuzzy fields
             profs = await client.get("/api/profiles")

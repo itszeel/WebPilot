@@ -79,6 +79,20 @@ class RunTriggerIn(BaseModel):
     profile_id: int | None = None
 
 
+class ScheduleToggleIn(BaseModel):
+    schedule_enabled: bool
+    schedule_cron: str | None = None
+
+    @field_validator("schedule_cron")
+    @classmethod
+    def validate_cron(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        if not croniter.is_valid(value.strip()):
+            raise ValueError(f"Invalid cron expression: {value}")
+        return value.strip()
+
+
 class ResumeRunIn(BaseModel):
     action: Literal["retry_step", "mark_step_complete", "abort"]
     override_locator: LocatorSpec | None = None

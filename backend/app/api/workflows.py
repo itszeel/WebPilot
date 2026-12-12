@@ -17,6 +17,7 @@ from app.db.models import Workflow, WorkflowRun, WorkflowStep
 from app.schemas.api import (
     ResumeRunIn,
     RunTriggerIn,
+    ScheduleToggleIn,
     WorkflowIn,
     WorkflowOut,
     WorkflowRunOut,
@@ -99,7 +100,55 @@ async def update_workflow(
     wf.schedule_enabled = payload.schedule_enabled
     wf.max_step_repairs = payload.max_step_repairs
     wf.max_run_failures = payload.max_run_failures
-    wf.steps = _build_steps(payload.steps)
+
+    existing_by_order = {s.step_order: s for s in wf.steps}
+    incoming_orders = {s.step_order for s in payload.steps}
+    wf.steps = [s for s in wf.steps if s.step_order in incoming_orders]
+
+    for s in payload.steps:
+        locs = [loc.model_dump() for loc in s.locator_chain]
+        pre = (
+            [loc.model_dump() for loc in s.healed_pre_actions]
+            if s.healed_pre_actions is not None
+            else None
+        )
+        healed = s.healed_locator.model_dump() if s.healed_locator else None
+        if s.step_order in existing_by_order:
+            row = existing_by_order[s.step_order]
+            row.name = s.name
+            row.action_type = s.action_type
+            row.locator_chain = locs
+            row.healed_pre_actions = pre
+            row.healed_locator = healed
+            row.input_template = s.input_template
+            row.mask_in_logs = s.mask_in_logs
+            row.timeout_ms = s.timeout_ms
+        else:
+            wf.steps.append(
+                WorkflowStep(
+                    step_order=s.step_order,
+                    name=s.name,
+                    action_type=s.action_type,
+                    locator_chain=locs,
+                    healed_pre_actions=pre,
+                    healed_locator=healed,
+                    input_template=s.input_template,
+                    mask_in_logs=s.mask_in_logs,
+                    timeout_ms=s.timeout_ms,
+                )
+            )
+    await db.commit()
+    return await _load_workflow(db, wf.id)
+
+
+@router.patch("/{workflow_id}/schedule", response_model=WorkflowOut)
+async def toggle_workflow_schedule(
+    workflow_id: int, payload: ScheduleToggleIn, db: AsyncSession = Depends(get_db)
+) -> Workflow:
+    wf = await _load_workflow(db, workflow_id)
+    wf.schedule_enabled = payload.schedule_enabled
+    if payload.schedule_cron is not None:
+        wf.schedule_cron = payload.schedule_cron
     await db.commit()
     return await _load_workflow(db, wf.id)
 
@@ -204,9 +253,8 @@ async def get_run_artifact(
     artifact_path: str,
     artifacts: ArtifactStore = Depends(get_artifacts),
 ) -> FileResponse:
-    rel = f"runs/{run_id}/{artifact_path}" if not artifact_path.startswith("runs/") else artifact_path
     try:
-        resolved = artifacts.resolve_safe_path(rel)
+        resolved = artifacts.resolve_run_artifact(run_id, artifact_path)
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not resolved.exists() or not resolved.is_file():

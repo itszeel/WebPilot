@@ -19,6 +19,9 @@ export function SidePanelApp() {
   const [pageMeta, setPageMeta] = useState({ url: '', title: '' })
   const [stats, setStats] = useState({ fuzzy: 0, ai: 0, tokens: 0 })
   const [stepChanged, setStepChanged] = useState(false)
+  const [injectionResults, setInjectionResults] = useState<
+    Record<string, { ok: boolean; error?: string }>
+  >({})
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -67,6 +70,7 @@ export function SidePanelApp() {
     setBusy(true)
     setError(null)
     setStatusMsg(null)
+    setInjectionResults({})
     setStepChanged(false)
 
     try {
@@ -130,8 +134,19 @@ export function SidePanelApp() {
         items: toInject,
       })) as { results: Array<{ field_id: string; ok: boolean; error?: string }> }
 
+      const byId: Record<string, { ok: boolean; error?: string }> = {}
+      resp.results.forEach((r) => {
+        byId[r.field_id] = { ok: r.ok, error: r.error }
+      })
+      setInjectionResults(byId)
+
       const okCount = resp.results.filter((r) => r.ok).length
-      setStatusMsg(`Injected ${okCount}/${toInject.length} fields cleanly.`)
+      const failCount = resp.results.length - okCount
+      setStatusMsg(
+        failCount > 0
+          ? `Injected ${okCount}/${toInject.length} fields (${failCount} failed — review inline errors).`
+          : `Injected ${okCount}/${toInject.length} fields cleanly.`
+      )
 
       await fetch(`${API_BASE}/api/autofill/logs`, {
         method: 'POST',
@@ -277,6 +292,11 @@ export function SidePanelApp() {
                       setSelected((prev) => ({ ...prev, [field.field_id]: Boolean(val) }))
                     }}
                   />
+                  {injectionResults[field.field_id] && !injectionResults[field.field_id].ok && (
+                    <div className="text-[11px] text-destructive">
+                      {injectionResults[field.field_id].error || 'Injection failed'}
+                    </div>
+                  )}
                 </div>
               ))}
 

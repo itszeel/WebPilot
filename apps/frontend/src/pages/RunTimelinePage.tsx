@@ -247,6 +247,44 @@ export function RunTimelinePage({ runs, activeRunId, onSelectRun, onRefresh }: P
             </CardContent>
           </Card>
 
+          {detail.extracted_output != null && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm">Extracted Output &amp; Downloads</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {Array.isArray(detail.extracted_output) &&
+                  detail.extracted_output
+                    .filter(
+                      (item): item is { downloaded_file: string } =>
+                        typeof item === 'object' &&
+                        item !== null &&
+                        'downloaded_file' in item &&
+                        typeof (item as { downloaded_file: unknown }).downloaded_file === 'string'
+                    )
+                    .map((item) => (
+                      <div
+                        key={item.downloaded_file}
+                        className="flex items-center justify-between rounded-md border border-border px-3 py-2 font-mono text-xs"
+                      >
+                        <span>{item.downloaded_file}</span>
+                        <a
+                          className="underline"
+                          href={`/api/workflows/runs/${detail.id}/artifacts/${item.downloaded_file}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Download
+                        </a>
+                      </div>
+                    ))}
+                <pre className="max-h-56 overflow-auto rounded-md border border-border bg-secondary/40 p-3 font-mono text-[11px]">
+                  {JSON.stringify(detail.extracted_output, null, 2)}
+                </pre>
+              </CardContent>
+            </Card>
+          )}
+
           {(detail.repair_events ?? []).length > 0 && (
             <Card>
               <CardHeader className="pb-3">

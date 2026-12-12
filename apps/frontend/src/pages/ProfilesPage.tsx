@@ -1,13 +1,22 @@
 import { useState } from 'react'
 import type { ProfileDTO } from '@webpilot/shared'
-import { FileUp, Trash2 } from 'lucide-react'
+import { FileUp, Pencil, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 
 interface Props {
   profiles: ProfileDTO[]
@@ -19,6 +28,29 @@ export function ProfilesPage({ profiles, onRefresh }: Props) {
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [editingProfile, setEditingProfile] = useState<ProfileDTO | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editJson, setEditJson] = useState('')
+
+  const openEdit = (profile: ProfileDTO) => {
+    setError(null)
+    setEditingProfile(profile)
+    setEditName(profile.name)
+    setEditJson(JSON.stringify(profile.structured_data, null, 2))
+  }
+
+  const saveEdit = async () => {
+    if (!editingProfile) return
+    setError(null)
+    try {
+      const parsed = JSON.parse(editJson) as Record<string, unknown>
+      await api.updateProfile(editingProfile.id, editName.trim() || editingProfile.name, parsed)
+      setEditingProfile(null)
+      await onRefresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid JSON profile fields')
+    }
+  }
 
   const handleUpload = async () => {
     if (!file) return
@@ -89,13 +121,18 @@ export function ProfilesPage({ profiles, onRefresh }: Props) {
                     {p.source_type.toUpperCase()}
                   </Badge>
                 </div>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  onClick={() => void api.deleteProfile(p.id).then(onRefresh)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button size="icon-xs" variant="ghost" onClick={() => openEdit(p)}>
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    onClick={() => void api.deleteProfile(p.id).then(onRefresh)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
               <CardDescription className="font-mono text-[11px]">
                 Profile #{p.id} · {p.raw_filename ?? 'manual'}
@@ -109,6 +146,37 @@ export function ProfilesPage({ profiles, onRefresh }: Props) {
           </Card>
         ))}
       </div>
+
+      <Dialog open={editingProfile !== null} onOpenChange={(open) => !open && setEditingProfile(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit Profile Fields</DialogTitle>
+            <DialogDescription>
+              Update extracted key-value fields reused by workflows and extension autofill.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label className="text-xs">Profile Name</Label>
+              <Input value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Structured Fields (JSON)</Label>
+              <Textarea
+                className="h-60 font-mono text-xs"
+                value={editJson}
+                onChange={(e) => setEditJson(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingProfile(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void saveEdit()}>Save Changes</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

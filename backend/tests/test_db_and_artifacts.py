@@ -142,3 +142,9 @@ def test_artifact_store_saves_files_and_blocks_path_traversal(tmp_path: Path) ->
 
     with pytest.raises(ValueError):
         store.resolve_safe_path("/etc/passwd")
+
+    with pytest.raises(ValueError):
+        store.resolve_run_artifact(1, "../sessions/mock_portal.json")
+
+    with pytest.raises(ValueError):
+        store.resolve_run_artifact(1, "runs/2/paused_step_1.png")

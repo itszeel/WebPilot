@@ -67,6 +67,22 @@ class _TestPortalHandler(BaseHTTPRequestHandler):
               <div id="out"></div>
             </body></html>
             """
+        elif self.path.startswith("/download"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Disposition", 'attachment; filename="../../.env"')
+            body = b"downloaded-content"
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        elif self.path == "/secret-leak":
+            html = """
+            <html><body>
+              <button id="secret-btn">s3cr3t!</button>
+              <button id="missing-target" style="display:none">Hidden</button>
+            </body></html>
+            """
         elif self.path.startswith("/cookie"):
             cookie_val = self.path.split("val=")[-1]
             self.send_response(200)
@@ -109,9 +125,13 @@ class _FakeHealer:
     def __init__(self, mode: str = "heal") -> None:
         self.calls = 0
         self.mode = mode
+        self.last_aria: str = ""
 
-    async def propose_repair(self, **_kwargs: Any) -> RepairResult:
+    async def propose_repair(self, **kwargs: Any) -> RepairResult:
         self.calls += 1
+        self.last_aria = str(kwargs.get("pruned_aria", ""))
+        if self.mode == "raise":
+            raise RuntimeError("GOOGLE_API_KEY missing during repair")
         if self.mode == "low_confidence":
             return RepairResult(
                 accepted=False,
@@ -417,6 +437,159 @@ async def test_runner_normal_broken_replay_human_takeover_and_isolation(
             )
             assert res_a.status == "COMPLETED"
             assert res_b.status == "COMPLETED"
+
+            # 5. RuntimeError in healer does not wedge run in RUNNING, masks secrets in ARIA,
+            #    max_step_repairs=0 disables healing, and download_file sanitizes filename
+            async with session_factory() as s:
+                wf_guard = Workflow(
+                    name="Guard Flow",
+                    target_url=f"{test_server}/secret-leak",
+                    session_name="guard-sess",
+                    max_step_repairs=1,
+                )
+                s.add(wf_guard)
+                await s.flush()
+                s.add_all(
+                    [
+                        WorkflowStep(
+                            workflow_id=wf_guard.id,
+                            step_order=1,
+                            name="Open Leak",
+                            action_type="goto",
+                            locator_chain=[],
+                            input_template=f"{test_server}/secret-leak",
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_guard.id,
+                            step_order=2,
+                            name="Click Missing",
+                            action_type="click",
+                            locator_chain=[{"strategy": "css", "value": "#nope"}],
+                        ),
+                    ]
+                )
+                await s.flush()
+                r_err = WorkflowRun(workflow_id=wf_guard.id)
+                s.add(r_err)
+                await s.commit()
+                r_err_id = r_err.id
+
+            healer_raise = _FakeHealer(mode="raise")
+            runner_raise = WorkflowRunner(
+                session_factory=session_factory,
+                browser=browser,
+                settings=settings,
+                artifacts=artifacts,
+                healer=healer_raise,
+                cipher=cipher,
+                takeover_registry=takeover,
+            )
+            paused_raise = asyncio.Event()
+
+            async def _on_raise_evt(evt: dict[str, Any]) -> None:
+                if evt.get("status") == "WAITING_HUMAN":
+                    paused_raise.set()
+
+            t_raise = asyncio.create_task(runner_raise.execute_run(r_err_id, _on_raise_evt))
+            await asyncio.wait_for(paused_raise.wait(), timeout=10.0)
+            assert "s3cr3t!" not in healer_raise.last_aria
+            takeover.resolve_waiter(r_err_id, ResumeDecision(action="abort"))
+            res_raise = await asyncio.wait_for(t_raise, timeout=10.0)
+            assert res_raise.status == "ABORTED"
+
+            # max_step_repairs=0 disables AI healing + download_file strips ../
+            async with session_factory() as s:
+                wf_zero = Workflow(
+                    name="Zero Repair + Download",
+                    target_url=f"{test_server}/normal",
+                    session_name="dl-sess",
+                    max_step_repairs=0,
+                )
+                s.add(wf_zero)
+                await s.flush()
+                s.add_all(
+                    [
+                        WorkflowStep(
+                            workflow_id=wf_zero.id,
+                            step_order=1,
+                            name="Open Normal",
+                            action_type="goto",
+                            locator_chain=[],
+                            input_template=f"{test_server}/normal",
+                        ),
+                        WorkflowStep(
+                            workflow_id=wf_zero.id,
+                            step_order=2,
+                            name="Missing No Heal",
+                            action_type="click",
+                            locator_chain=[{"strategy": "css", "value": "#nope"}],
+                        ),
+                    ]
+                )
+                await s.flush()
+                r_zero = WorkflowRun(workflow_id=wf_zero.id)
+                s.add(r_zero)
+                await s.commit()
+                r_zero_id = r_zero.id
+
+            healer_count = _FakeHealer(mode="heal")
+            runner_zero = WorkflowRunner(
+                session_factory=session_factory,
+                browser=browser,
+                settings=settings,
+                artifacts=artifacts,
+                healer=healer_count,
+                cipher=cipher,
+                takeover_registry=takeover,
+            )
+            paused_zero = asyncio.Event()
+
+            async def _on_zero_evt(evt: dict[str, Any]) -> None:
+                if evt.get("status") == "WAITING_HUMAN":
+                    paused_zero.set()
+
+            t_zero = asyncio.create_task(runner_zero.execute_run(r_zero_id, _on_zero_evt))
+            await asyncio.wait_for(paused_zero.wait(), timeout=10.0)
+            assert healer_count.calls == 0
+            takeover.resolve_waiter(r_zero_id, ResumeDecision(action="abort"))
+            await asyncio.wait_for(t_zero, timeout=10.0)
+
+            # Download traversal containment check
+            async with session_factory() as s:
+                wf_dl = Workflow(name="DL Flow", target_url=f"{test_server}/normal", session_name="dl2")
+                s.add(wf_dl)
+                await s.flush()
+                s.add(
+                    WorkflowStep(
+                        workflow_id=wf_dl.id,
+                        step_order=1,
+                        name="Trigger Download",
+                        action_type="download_file",
+                        locator_chain=[{"strategy": "css", "value": "#dl-link"}],
+                    )
+                )
+                await s.flush()
+                r_dl = WorkflowRun(workflow_id=wf_dl.id)
+                s.add(r_dl)
+                await s.commit()
+                r_dl_id = r_dl.id
+
+            dl_page_html = f'<a id="dl-link" href="{test_server}/download">Download</a>'
+            ctx = await browser.new_context(accept_downloads=True)
+            dl_p = await ctx.new_page()
+            await dl_p.set_content(dl_page_html)
+            async with dl_p.expect_download() as dl_info:
+                await dl_p.locator("#dl-link").click()
+            dl_obj = await dl_info.value
+            saved_rel = runner._save_download(r_dl_id, dl_obj)
+            assert saved_rel.startswith(f"runs/{r_dl_id}/")
+            direct_dest = artifacts.get_safe_download_dest(r_dl_id, "../../.env")
+            assert direct_dest.parent == artifacts.get_run_dir(r_dl_id)
+            assert direct_dest.name == ".env"
+            assert not (tmp_path / ".env").exists()
+            await dl_obj.save_as(str(artifacts.resolve_run_artifact(r_dl_id, saved_rel)))
+            assert artifacts.resolve_run_artifact(r_dl_id, saved_rel).read_bytes() == b"downloaded-content"
+            await ctx.close()
         finally:
             await browser.close()
             await engine.dispose()

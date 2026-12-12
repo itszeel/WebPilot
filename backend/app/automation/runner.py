@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cryptography.fernet import InvalidToken
 from playwright.async_api import Browser, BrowserContext, FrameLocator, Page
 from playwright.async_api import Error as PlaywrightError
 from sqlalchemy import select
@@ -100,18 +101,39 @@ class WorkflowRunner:
                 if profile is not None:
                     profile_data = profile.structured_data or {}
 
-            secret_rows = (await session.scalars(select(Secret))).all()
-            secrets_plain = {
-                row.name: self._cipher.decrypt(row.encrypted_value) for row in secret_rows
+            referenced_secrets = {
+                m.group(1)
+                for st in workflow.steps
+                if st.input_template
+                for m in _SECRET_PATTERN.finditer(st.input_template)
             }
+            secret_rows = (await session.scalars(select(Secret))).all()
+            secrets_plain: dict[str, str] = {}
+            for row in secret_rows:
+                try:
+                    secrets_plain[row.name] = self._cipher.decrypt(row.encrypted_value)
+                except InvalidToken as exc:
+                    if row.name in referenced_secrets:
+                        raise RuntimeError(
+                            f"Cannot decrypt secret '{row.name}'; check WEBPILOT_SECRET_KEY."
+                        ) from exc
+                    logger.warning("Skipping undecryptable secret '%s'", row.name)
 
             run.status = "RUNNING"
             run.started_at = datetime.now(UTC)
             await session.commit()
             await self._emit(event_callback, {"run_id": run_id, "status": "RUNNING"})
 
-            max_repairs = workflow.max_step_repairs or self._settings.self_healing.max_step_repairs
-            max_failures = workflow.max_run_failures or self._settings.self_healing.max_run_failures
+            max_repairs = (
+                workflow.max_step_repairs
+                if workflow.max_step_repairs is not None
+                else self._settings.self_healing.max_step_repairs
+            )
+            max_failures = (
+                workflow.max_run_failures
+                if workflow.max_run_failures is not None
+                else self._settings.self_healing.max_run_failures
+            )
             breaker = CircuitBreaker(max_repairs, max_failures)
 
             session_path = self._artifacts.get_session_path(workflow.session_name)
@@ -294,7 +316,12 @@ class WorkflowRunner:
                 await session.commit()
                 await self._emit(event_callback, {"run_id": run_id, "status": "COMPLETED"})
                 return run
-            except (PlaywrightError, AssertionError, ValueError, OSError) as exc:
+            except asyncio.CancelledError:
+                run.status = "ABORTED"
+                run.finished_at = datetime.now(UTC)
+                await session.commit()
+                raise
+            except Exception as exc:  # noqa: BLE001 - safety net ensures run never wedges in RUNNING
                 run.status = "FAILED"
                 run.finished_at = datetime.now(UTC)
                 run.human_prompt = mask_secrets(str(exc), secret_values)
@@ -415,7 +442,7 @@ class WorkflowRunner:
             async with page.expect_download(timeout=timeout_ms) as dl_info:
                 await locator.click(timeout=timeout_ms)
             download = await dl_info.value
-            dest = self._artifacts.get_run_dir(run_id) / (download.suggested_filename or "download.bin")
+            dest = self._artifacts.get_safe_download_dest(run_id, download.suggested_filename)
             await download.save_as(str(dest))
             extracted_items.append({"downloaded_file": dest.relative_to(self._artifacts.root_dir).as_posix()})
         elif action_type == "wait_for":
@@ -441,6 +468,12 @@ class WorkflowRunner:
         else:
             raise ValueError(f"Unsupported action_type: {action_type}")
 
+    def _save_download(self, run_id: int, download: Any) -> str:
+        dest = self._artifacts.get_safe_download_dest(
+            run_id, getattr(download, "suggested_filename", None)
+        )
+        return dest.relative_to(self._artifacts.root_dir).as_posix()
+
     async def _attempt_ai_repair(
         self,
         session: AsyncSession,
@@ -457,17 +490,24 @@ class WorkflowRunner:
         event_callback: EventCallback | None,
     ) -> tuple[bool, Page | FrameLocator]:
         raw_aria = await self._capture_aria_yaml(page)
-        pruned_aria = prune_aria_snapshot(raw_aria, self._settings.self_healing)
+        pruned_aria = mask_secrets(
+            prune_aria_snapshot(raw_aria, self._settings.self_healing),
+            secret_values,
+        )
         failed_loc = step.healed_locator or (step.locator_chain[0] if step.locator_chain else {})
 
-        repair_result = await self._healer.propose_repair(
-            step_name=step.name,
-            action_type=step.action_type,
-            failed_locator=failed_loc,
-            error_message=error_message,
-            pruned_aria=pruned_aria,
-            page_url=page.url,
-        )
+        try:
+            repair_result = await self._healer.propose_repair(
+                step_name=step.name,
+                action_type=step.action_type,
+                failed_locator=failed_loc,
+                error_message=error_message,
+                pruned_aria=pruned_aria,
+                page_url=page.url,
+            )
+        except Exception as exc:  # noqa: BLE001 - healer failures must trip circuit breaker cleanly
+            logger.warning("AI repair failed: %s", mask_secrets(str(exc), secret_values))
+            return False, active_root
         run.tokens_used += repair_result.tokens_used
 
         if not repair_result.accepted:

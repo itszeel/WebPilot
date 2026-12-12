@@ -33,6 +33,15 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  toggleSchedule: (id: number, scheduleEnabled: boolean, scheduleCron?: string | null) =>
+    request<WorkflowDTO>(`/api/workflows/${id}/schedule`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schedule_enabled: scheduleEnabled,
+        schedule_cron: scheduleCron ?? null,
+      }),
+    }),
   triggerRun: (workflowId: number, profileId: number | null) =>
     request<WorkflowRunDTO>(`/api/workflows/${workflowId}/run`, {
       method: 'POST',

@@ -37,6 +37,21 @@ class ArtifactStore:
     def resolve_safe_path(self, relative_path: str) -> Path:
         return self._resolve_within(self.root_dir, relative_path)
 
+    def resolve_run_artifact(self, run_id: int, artifact_path: str) -> Path:
+        run_dir = self.get_run_dir(run_id)
+        prefix = f"runs/{run_id}/"
+        if artifact_path.startswith("runs/") and not artifact_path.startswith(prefix):
+            raise ValueError("Cross-run artifact access is not allowed")
+        inner = artifact_path.removeprefix(prefix)
+        return self._resolve_within(run_dir, inner)
+
+    def get_safe_download_dest(self, run_id: int, suggested_filename: str | None) -> Path:
+        run_dir = self.get_run_dir(run_id)
+        safe_name = Path(suggested_filename or "download.bin").name
+        if not safe_name or safe_name in {".", ".."}:
+            safe_name = "download.bin"
+        return self._resolve_within(run_dir, safe_name)
+
     @staticmethod
     def _resolve_within(base_dir: Path, relative_path: str) -> Path:
         candidate_raw = Path(relative_path)

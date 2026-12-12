@@ -25,11 +25,12 @@ KEEP_ROLES = (
 
 _ROLE_LINE_RE = re.compile(r'^(\s*-\s+)([a-zA-Z0-9_-]+)(.*)$')
 _QUOTED_TEXT_RE = re.compile(r'"([^"]*)"')
+_DELIMITER_RE = re.compile(r"</?untrusted_page_snapshot>", re.IGNORECASE)
 
 
 def _truncate_quoted_labels(rest: str, max_chars: int) -> str:
     def _repl(match: re.Match[str]) -> str:
-        text = match.group(1)
+        text = _DELIMITER_RE.sub("", match.group(1))
         if len(text) <= max_chars:
             return f'"{text}"'
         return f'"{text[: max_chars - 3]}..."'
