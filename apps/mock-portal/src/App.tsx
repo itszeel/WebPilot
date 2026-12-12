@@ -1,15 +1,72 @@
-import { AlertTriangle, Building2, CheckCircle2 } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, Building2, CheckCircle2, FileUp, ShieldAlert } from 'lucide-react'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Separator } from '@/components/ui/separator'
+import { Textarea } from '@/components/ui/textarea'
+import { getFaultConfig, readFaultMode, type FaultMode } from './faultInjection'
+
+interface FormState {
+  companyName: string
+  contactEmail: string
+  invoiceDate: string
+  vendorTier: string
+  prioritySla: string
+  taxId: string
+  agreeTerms: boolean
+  notes: string
+  uploadedFilename: string
+}
+
+const SLA_OPTIONS = ['Standard (48h)', 'Priority (12h)', 'Critical (2h)']
 
 export function App() {
+  const [faultMode, setFaultMode] = useState<FaultMode>(() => readFaultMode())
+  const cfg = getFaultConfig(faultMode)
+
+  const [modalOpen, setModalOpen] = useState<boolean>(cfg.showBlockingModal)
+  const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [submitted, setSubmitted] = useState(false)
+  const [slaOpen, setSlaOpen] = useState(false)
+  const [form, setForm] = useState<FormState>({
+    companyName: '',
+    contactEmail: '',
+    invoiceDate: '',
+    vendorTier: 'Standard',
+    prioritySla: 'Standard (48h)',
+    taxId: '',
+    agreeTerms: false,
+    notes: '',
+    uploadedFilename: '',
+  })
+
+  const switchMode = (nextMode: FaultMode) => {
+    const url = new URL(window.location.href)
+    if (nextMode === 0) url.searchParams.delete('broken')
+    else url.searchParams.set('broken', String(nextMode))
+    window.history.replaceState({}, '', url.toString())
+    setFaultMode(nextMode)
+    setModalOpen(nextMode === 1)
+    setStep(1)
+    setSubmitted(false)
+  }
+
   return (
-    <div className="min-h-screen bg-secondary/50 px-6 py-10 text-foreground">
-      <div className="mx-auto max-w-2xl space-y-6">
-        <div className="flex items-center justify-between">
+    <div className="min-h-screen bg-secondary/50 px-6 py-8 text-foreground">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
               <Building2 className="h-4 w-4" />
@@ -17,43 +74,317 @@ export function App() {
             <div>
               <h1 className="text-lg font-semibold tracking-tight">Vendor Onboarding Portal</h1>
               <p className="text-xs text-muted-foreground">
-                Local React fault-injection &amp; autofill sandbox
+                Multi-step React controlled portal with fault injection
               </p>
             </div>
           </div>
-          <Badge variant="outline" className="gap-1 font-mono text-[11px]">
-            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-            Normal Mode
-          </Badge>
-        </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Step 1: Organization Details</CardTitle>
-            <CardDescription>
-              Controlled React inputs ready for Playwright automation and extension autofill.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="companyName">Company Name</Label>
-                <Input id="companyName" name="companyName" placeholder="Acme Corp" />
+          <div className="flex items-center gap-2">
+            <Badge
+              variant={faultMode === 0 ? 'outline' : 'secondary'}
+              className="gap-1 font-mono text-[11px]"
+            >
+              {faultMode === 0 && <CheckCircle2 className="h-3 w-3 text-emerald-600" />}
+              {faultMode === 1 && <AlertTriangle className="h-3 w-3 text-blue-600" />}
+              {faultMode === 2 && <ShieldAlert className="h-3 w-3 text-amber-600" />}
+              {faultMode === 0 ? 'Normal' : `Fault ?broken=${faultMode}`}
+            </Badge>
+            <Button
+              size="sm"
+              variant={faultMode === 0 ? 'default' : 'outline'}
+              onClick={() => switchMode(0)}
+            >
+              Normal
+            </Button>
+            <Button
+              size="sm"
+              variant={faultMode === 1 ? 'default' : 'outline'}
+              onClick={() => switchMode(1)}
+            >
+              ?broken=1
+            </Button>
+            <Button
+              size="sm"
+              variant={faultMode === 2 ? 'default' : 'outline'}
+              onClick={() => switchMode(2)}
+            >
+              ?broken=2
+            </Button>
+          </div>
+        </header>
+
+        <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+          <DialogContent showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>Quarterly Platform Notice</DialogTitle>
+              <DialogDescription>
+                Unexpected modal injected by ?broken=1 to verify compound self-healing and modal dismissal.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button onClick={() => setModalOpen(false)}>Dismiss Notice</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {faultMode === 2 ? (
+          <Alert variant="destructive">
+            <ShieldAlert className="h-4 w-4" />
+            <AlertTitle>Maintenance Window — Form Controls Unavailable</AlertTitle>
+            <AlertDescription>
+              Simulated catastrophic breakage (?broken=2) to trigger circuit breaker and WAITING_HUMAN takeover.
+            </AlertDescription>
+          </Alert>
+        ) : submitted ? (
+          <Card data-testid="submission-receipt">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                Submission Confirmed
+              </CardTitle>
+              <CardDescription>
+                Vendor record submitted for {form.companyName || 'Organization'}.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <div className="grid gap-2 rounded-md border border-border bg-secondary/40 p-3 font-mono text-xs">
+                <div>Company: {form.companyName}</div>
+                <div>Email: {form.contactEmail}</div>
+                <div>Date: {form.invoiceDate}</div>
+                <div>Tier: {form.vendorTier}</div>
+                <div>SLA: {form.prioritySla}</div>
+                <div>Tax ID: {form.taxId}</div>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="contactEmail">Contact Email</Label>
-                <Input id="contactEmail" name="contactEmail" type="email" placeholder="ops@acme.io" />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setSubmitted(false)
+                  setStep(1)
+                }}
+              >
+                Start Another Submission
+              </Button>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader className="pb-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base">
+                    {step === 1 && 'Step 1 of 3 — Organization & Invoice Details'}
+                    {step === 2 && 'Step 2 of 3 — Compliance Frame & Document Upload'}
+                    {step === 3 && 'Step 3 of 3 — Review & Submit'}
+                  </CardTitle>
+                  <CardDescription>
+                    Controlled React inputs for deterministic automation and MV3 autofill.
+                  </CardDescription>
+                </div>
+                <Badge variant="outline" className="font-mono text-[11px]">
+                  Step {step}/3
+                </Badge>
               </div>
-            </div>
-            <div className="flex items-center justify-between pt-2">
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <AlertTriangle className="h-3.5 w-3.5" />
-                Use <code className="rounded bg-muted px-1 py-0.5">?broken=1</code> for fault injection
-              </span>
-              <Button size="sm">Continue</Button>
-            </div>
-          </CardContent>
-        </Card>
+            </CardHeader>
+            <Separator />
+            <CardContent className="pt-5">
+              {step === 1 && (
+                <div className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor={cfg.companyTestId}>{cfg.companyLabel}</Label>
+                      <Input
+                        id={cfg.companyTestId}
+                        data-testid={cfg.companyTestId}
+                        name="company_name"
+                        placeholder="Acme Robotics Inc."
+                        value={form.companyName}
+                        onChange={(e) => setForm({ ...form, companyName: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={cfg.emailTestId}>{cfg.emailLabel}</Label>
+                      <Input
+                        id={cfg.emailTestId}
+                        data-testid={cfg.emailTestId}
+                        name="contact_email"
+                        type="email"
+                        placeholder="billing@acme.io"
+                        value={form.contactEmail}
+                        onChange={(e) => setForm({ ...form, contactEmail: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor={cfg.dateTestId}>{cfg.dateLabel}</Label>
+                      <Input
+                        id={cfg.dateTestId}
+                        data-testid={cfg.dateTestId}
+                        name="invoice_date"
+                        type="date"
+                        value={form.invoiceDate}
+                        onChange={(e) => setForm({ ...form, invoiceDate: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="vendor-tier-select">Vendor Tier</Label>
+                      <select
+                        id="vendor-tier-select"
+                        name="vendor_tier"
+                        value={form.vendorTier}
+                        onChange={(e) => setForm({ ...form, vendorTier: e.target.value })}
+                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <option value="Standard">Standard</option>
+                        <option value="Preferred">Preferred</option>
+                        <option value="Enterprise">Enterprise</option>
+                      </select>
+                    </div>
+
+                    <div className="relative space-y-1.5">
+                      <Label id="priority-sla-label">Priority SLA</Label>
+                      <button
+                        type="button"
+                        role="combobox"
+                        aria-labelledby="priority-sla-label"
+                        aria-expanded={slaOpen}
+                        onClick={() => setSlaOpen((prev) => !prev)}
+                        className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-sm"
+                      >
+                        <span>{form.prioritySla}</span>
+                      </button>
+                      {slaOpen && (
+                        <div
+                          role="listbox"
+                          className="absolute z-20 mt-1 w-full rounded-md border border-border bg-popover p-1 shadow-md"
+                        >
+                          {SLA_OPTIONS.map((opt) => (
+                            <div
+                              key={opt}
+                              role="option"
+                              aria-selected={form.prioritySla === opt}
+                              onClick={() => {
+                                setForm({ ...form, prioritySla: opt })
+                                setSlaOpen(false)
+                              }}
+                              className="cursor-pointer rounded px-2 py-1.5 text-xs hover:bg-accent"
+                            >
+                              {opt}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor={cfg.taxTestId}>{cfg.taxLabel}</Label>
+                    <Input
+                      id={cfg.taxTestId}
+                      data-testid={cfg.taxTestId}
+                      name="tax_id"
+                      placeholder="US-94-3829104"
+                      value={form.taxId}
+                      onChange={(e) => setForm({ ...form, taxId: e.target.value })}
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      data-testid={cfg.agreeTestId}
+                      checked={form.agreeTerms}
+                      onChange={(e) => setForm({ ...form, agreeTerms: e.target.checked })}
+                    />
+                    I confirm vendor onboarding details are accurate.
+                  </label>
+
+                  <div className="flex justify-end pt-2">
+                    <Button data-testid={cfg.step1NextTestId} onClick={() => setStep(2)}>
+                      {cfg.step1NextLabel}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {step === 2 && (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Embedded Compliance Notice (iframe)</Label>
+                    <iframe
+                      title="Compliance Verification Frame"
+                      className="h-24 w-full rounded-md border border-border bg-background"
+                      srcDoc="<html><body style='font-family:sans-serif;font-size:12px;padding:10px;color:#374151'><strong>Compliance Frame:</strong> Vendor identity checks active.</body></html>"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="supporting-doc">Supporting Document (Optional)</Label>
+                    <div className="flex items-center gap-2">
+                      <FileUp className="h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="supporting-doc"
+                        type="file"
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            uploadedFilename: e.target.files?.[0]?.name ?? '',
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="notes-input">Notes</Label>
+                    <Textarea
+                      id="notes-input"
+                      name="notes"
+                      placeholder="Additional routing or billing instructions..."
+                      value={form.notes}
+                      onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="flex justify-between pt-2">
+                    <Button variant="outline" onClick={() => setStep(1)}>
+                      Back
+                    </Button>
+                    <Button data-testid={cfg.step2NextTestId} onClick={() => setStep(3)}>
+                      {cfg.step2NextLabel}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {step === 3 && (
+                <div className="space-y-4">
+                  <div className="space-y-1.5 rounded-md border border-border bg-secondary/40 p-4 font-mono text-xs">
+                    <div>Company: {form.companyName || '—'}</div>
+                    <div>Contact Email: {form.contactEmail || '—'}</div>
+                    <div>Invoice Date: {form.invoiceDate || '—'}</div>
+                    <div>Vendor Tier: {form.vendorTier}</div>
+                    <div>Tax ID: {form.taxId || '—'}</div>
+                    <div>Document: {form.uploadedFilename || 'None'}</div>
+                    <div>Notes: {form.notes || '—'}</div>
+                  </div>
+
+                  <div className="flex justify-between pt-2">
+                    <Button variant="outline" onClick={() => setStep(2)}>
+                      Back
+                    </Button>
+                    <Button data-testid={cfg.submitTestId} onClick={() => setSubmitted(true)}>
+                      {cfg.submitLabel}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   )
