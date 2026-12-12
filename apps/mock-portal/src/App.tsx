@@ -64,30 +64,36 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-secondary/50 px-6 py-8 text-foreground">
+    <div className="min-h-screen bg-background px-4 py-8 text-foreground sm:px-6">
       <div className="mx-auto max-w-3xl space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
+        <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/15 text-[#828FFF] ring-1 ring-primary/30">
               <Building2 className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-lg font-semibold tracking-tight">Vendor Onboarding Portal</h1>
+              <h1 className="text-base font-semibold tracking-tight">Vendor Onboarding Portal</h1>
               <p className="text-xs text-muted-foreground">
-                Multi-step React controlled portal with fault injection
+                Live React sandbox for 0-token automation, self-healing &amp; MV3 autofill
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Badge
-              variant={faultMode === 0 ? 'outline' : 'secondary'}
-              className="gap-1 font-mono text-[11px]"
+              variant="outline"
+              className={`gap-1 font-mono text-[11px] ${
+                faultMode === 0
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                  : faultMode === 1
+                    ? 'border-[#5E6AD2]/50 bg-[#5E6AD2]/15 text-[#828FFF]'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+              }`}
             >
-              {faultMode === 0 && <CheckCircle2 className="h-3 w-3 text-emerald-600" />}
-              {faultMode === 1 && <AlertTriangle className="h-3 w-3 text-blue-600" />}
-              {faultMode === 2 && <ShieldAlert className="h-3 w-3 text-amber-600" />}
-              {faultMode === 0 ? 'Normal' : `Fault ?broken=${faultMode}`}
+              {faultMode === 0 && <CheckCircle2 className="h-3 w-3" />}
+              {faultMode === 1 && <AlertTriangle className="h-3 w-3" />}
+              {faultMode === 2 && <ShieldAlert className="h-3 w-3" />}
+              {faultMode === 0 ? 'Normal' : `?broken=${faultMode}`}
             </Badge>
             <Button
               size="sm"
@@ -128,7 +134,7 @@ export function App() {
         </Dialog>
 
         {faultMode === 2 ? (
-          <Alert variant="destructive">
+          <Alert variant="destructive" className="border-red-500/40 bg-red-500/10">
             <ShieldAlert className="h-4 w-4" />
             <AlertTitle>Maintenance Window — Form Controls Unavailable</AlertTitle>
             <AlertDescription>
@@ -138,22 +144,22 @@ export function App() {
         ) : submitted ? (
           <Card data-testid="submission-receipt">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <CardTitle className="flex items-center gap-2 text-base text-emerald-400">
+                <CheckCircle2 className="h-4 w-4" />
                 Submission Confirmed
               </CardTitle>
               <CardDescription>
                 Vendor record submitted for {form.companyName || 'Organization'}.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              <div className="grid gap-2 rounded-md border border-border bg-secondary/40 p-3 font-mono text-xs">
-                <div>Company: {form.companyName}</div>
-                <div>Email: {form.contactEmail}</div>
-                <div>Date: {form.invoiceDate}</div>
-                <div>Tier: {form.vendorTier}</div>
-                <div>SLA: {form.prioritySla}</div>
-                <div>Tax ID: {form.taxId}</div>
+            <CardContent className="space-y-4 text-sm">
+              <div className="grid gap-2 rounded-lg border border-border bg-secondary p-4 font-mono text-xs text-muted-foreground">
+                <div>Company: <span className="text-foreground">{form.companyName}</span></div>
+                <div>Email: <span className="text-foreground">{form.contactEmail}</span></div>
+                <div>Date: <span className="text-foreground">{form.invoiceDate}</span></div>
+                <div>Tier: <span className="text-foreground">{form.vendorTier}</span></div>
+                <div>SLA: <span className="text-foreground">{form.prioritySla}</span></div>
+                <div>Tax ID: <span className="text-foreground">{form.taxId}</span></div>
               </div>
               <Button
                 size="sm"
@@ -170,7 +176,7 @@ export function App() {
         ) : (
           <Card>
             <CardHeader className="pb-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base">
                     {step === 1 && 'Step 1 of 3 — Organization & Invoice Details'}
@@ -181,9 +187,20 @@ export function App() {
                     Controlled React inputs for deterministic automation and MV3 autofill.
                   </CardDescription>
                 </div>
-                <Badge variant="outline" className="font-mono text-[11px]">
-                  Step {step}/3
-                </Badge>
+                <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                  {[1, 2, 3].map((n) => (
+                    <span
+                      key={n}
+                      className={`rounded-md px-2 py-0.5 border ${
+                        step === n
+                          ? 'border-primary/60 bg-primary/20 text-[#828FFF]'
+                          : 'border-border bg-secondary text-muted-foreground'
+                      }`}
+                    >
+                      {n}
+                    </span>
+                  ))}
+                </div>
               </div>
             </CardHeader>
             <Separator />
@@ -236,7 +253,7 @@ export function App() {
                         name="vendor_tier"
                         value={form.vendorTier}
                         onChange={(e) => setForm({ ...form, vendorTier: e.target.value })}
-                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="flex h-9 w-full rounded-md border border-input bg-secondary px-3 py-1 text-sm text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       >
                         <option value="Standard">Standard</option>
                         <option value="Preferred">Preferred</option>
@@ -252,14 +269,14 @@ export function App() {
                         aria-labelledby="priority-sla-label"
                         aria-expanded={slaOpen}
                         onClick={() => setSlaOpen((prev) => !prev)}
-                        className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-sm"
+                        className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-secondary px-3 py-1 text-sm text-foreground"
                       >
                         <span>{form.prioritySla}</span>
                       </button>
                       {slaOpen && (
                         <div
                           role="listbox"
-                          className="absolute z-20 mt-1 w-full rounded-md border border-border bg-popover p-1 shadow-md"
+                          className="absolute z-20 mt-1 w-full rounded-md border border-border bg-popover p-1 shadow-lg"
                         >
                           {SLA_OPTIONS.map((opt) => (
                             <div
@@ -316,8 +333,8 @@ export function App() {
                     <Label>Embedded Compliance Notice (iframe)</Label>
                     <iframe
                       title="Compliance Verification Frame"
-                      className="h-24 w-full rounded-md border border-border bg-background"
-                      srcDoc="<html><body style='font-family:sans-serif;font-size:12px;padding:10px;color:#374151'><strong>Compliance Frame:</strong> Vendor identity checks active.</body></html>"
+                      className="h-24 w-full rounded-md border border-border bg-secondary"
+                      srcDoc="<html><body style='background:#13161e;font-family:sans-serif;font-size:12px;padding:12px;color:#cbd5e1'><strong style='color:#f7f8f8'>Compliance Frame:</strong> Vendor identity checks active.</body></html>"
                     />
                   </div>
 
@@ -362,14 +379,14 @@ export function App() {
 
               {step === 3 && (
                 <div className="space-y-4">
-                  <div className="space-y-1.5 rounded-md border border-border bg-secondary/40 p-4 font-mono text-xs">
-                    <div>Company: {form.companyName || '—'}</div>
-                    <div>Contact Email: {form.contactEmail || '—'}</div>
-                    <div>Invoice Date: {form.invoiceDate || '—'}</div>
-                    <div>Vendor Tier: {form.vendorTier}</div>
-                    <div>Tax ID: {form.taxId || '—'}</div>
-                    <div>Document: {form.uploadedFilename || 'None'}</div>
-                    <div>Notes: {form.notes || '—'}</div>
+                  <div className="space-y-1.5 rounded-lg border border-border bg-secondary p-4 font-mono text-xs text-muted-foreground">
+                    <div>Company: <span className="text-foreground">{form.companyName || '—'}</span></div>
+                    <div>Contact Email: <span className="text-foreground">{form.contactEmail || '—'}</span></div>
+                    <div>Invoice Date: <span className="text-foreground">{form.invoiceDate || '—'}</span></div>
+                    <div>Vendor Tier: <span className="text-foreground">{form.vendorTier}</span></div>
+                    <div>Tax ID: <span className="text-foreground">{form.taxId || '—'}</span></div>
+                    <div>Document: <span className="text-foreground">{form.uploadedFilename || 'None'}</span></div>
+                    <div>Notes: <span className="text-foreground">{form.notes || '—'}</span></div>
                   </div>
 
                   <div className="flex justify-between pt-2">

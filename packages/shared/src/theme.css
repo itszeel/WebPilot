@@ -1,7 +1,7 @@
 /* WebPilot Shared Design Tokens
- * Styled after opendesignmd.com "cal" (cal.com) minimal developer-tools system:
- * Crisp white canvas, #111111 primary ink/CTAs, 1px #E5E7EB borders,
- * clean neutral surfaces, and restrained status accents.
+ * Inspired by opendesignmd.com "linear-app" (linear.app):
+ * Near-black canvas (#0B0C10), elevated slate cards (#13161E), hairline borders (#262B38),
+ * crisp light ink (#F7F8F8 / #8A8F98), and lavender-blue signature accent (#5E6AD2 / #828FFF).
  */
 
 @custom-variant dark (&:is(.dark *));
@@ -49,68 +49,47 @@
 }
 
 :root {
+  color-scheme: dark;
   --radius: 0.5rem;
-  --background: #ffffff;
-  --foreground: #111111;
-  --card: #ffffff;
-  --card-foreground: #111111;
-  --popover: #ffffff;
-  --popover-foreground: #111111;
-  --primary: #111111;
-  --primary-foreground: #ffffff;
-  --secondary: #f9fafb;
-  --secondary-foreground: #242424;
-  --muted: #f3f4f6;
-  --muted-foreground: #374151;
-  --accent: #f3f4f6;
-  --accent-foreground: #111111;
-  --destructive: #dc2626;
-  --border: #e5e7eb;
-  --input: #e5e7eb;
-  --ring: #111111;
 
+  /* Linear-app dark surfaces */
+  --background: #0b0c10;
+  --foreground: #f7f8f8;
+  --card: #13161e;
+  --card-foreground: #f7f8f8;
+  --popover: #161923;
+  --popover-foreground: #f7f8f8;
+
+  /* Lavender-blue signature primary (#5E6AD2) */
+  --primary: #5e6ad2;
+  --primary-foreground: #ffffff;
+
+  /* Subtle dark slate surfaces & muted ink */
+  --secondary: #1a1e29;
+  --secondary-foreground: #e4e6eb;
+  --muted: #1a1e29;
+  --muted-foreground: #8a8f98;
+  --accent: #1f2432;
+  --accent-foreground: #f7f8f8;
+
+  --destructive: #ef4444;
+  --border: #262b38;
+  --input: #262b38;
+  --ring: #828fff;
+
+  /* WebPilot domain status accents */
   --status-deterministic: #10b981;
-  --status-healed: #3b82f6;
+  --status-healed: #828fff;
   --status-paused: #f59e0b;
 
-  --sidebar: #f9fafb;
-  --sidebar-foreground: #111111;
-  --sidebar-primary: #111111;
+  --sidebar: #0e1016;
+  --sidebar-foreground: #f7f8f8;
+  --sidebar-primary: #5e6ad2;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f3f4f6;
-  --sidebar-accent-foreground: #111111;
-  --sidebar-border: #e5e7eb;
-  --sidebar-ring: #111111;
-}
-
-.dark {
-  --background: #0f1115;
-  --foreground: #f9fafb;
-  --card: #16181d;
-  --card-foreground: #f9fafb;
-  --popover: #16181d;
-  --popover-foreground: #f9fafb;
-  --primary: #ffffff;
-  --primary-foreground: #111111;
-  --secondary: #1e2128;
-  --secondary-foreground: #e5e7eb;
-  --muted: #1e2128;
-  --muted-foreground: #9ca3af;
-  --accent: #1e2128;
-  --accent-foreground: #f9fafb;
-  --destructive: #ef4444;
-  --border: #262932;
-  --input: #262932;
-  --ring: #d1d5db;
-
-  --sidebar: #13151a;
-  --sidebar-foreground: #f9fafb;
-  --sidebar-primary: #ffffff;
-  --sidebar-primary-foreground: #111111;
-  --sidebar-accent: #1e2128;
-  --sidebar-accent-foreground: #f9fafb;
-  --sidebar-border: #262932;
-  --sidebar-ring: #d1d5db;
+  --sidebar-accent: #1a1e29;
+  --sidebar-accent-foreground: #f7f8f8;
+  --sidebar-border: #222633;
+  --sidebar-ring: #828fff;
 }
 
 @layer base {
