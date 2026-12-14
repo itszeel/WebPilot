@@ -3,6 +3,8 @@ import type { AutofillMapResponse, FormField, MappedField, ProfileDTO } from '@w
 import {
   AlertTriangle,
   CheckCircle2,
+  Eye,
+  EyeOff,
   FileCheck2,
   FileUp,
   RefreshCw,
@@ -73,6 +75,34 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`
 }
 
+function getHostKey(url?: string): string {
+  if (!url) return ''
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+function pickDefaultProfileForHost(list: ProfileDTO[], host: string): ProfileDTO | undefined {
+  if (list.length === 0) return undefined
+  if (host.includes('saucedemo.com')) {
+    const credProfile = list.find(
+      (p) =>
+        p.structured_data &&
+        ('username' in p.structured_data || 'password' in p.structured_data)
+    )
+    if (credProfile) return credProfile
+  }
+  return (
+    list.find(
+      (p) =>
+        p.structured_data &&
+        ('contact_email' in p.structured_data || 'tax_id' in p.structured_data)
+    ) ?? list[0]
+  )
+}
+
 async function queryActiveTab(): Promise<chrome.tabs.Tab> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
   if (!tab?.id) throw new Error('No active browser tab found.')
@@ -110,6 +140,7 @@ export function SidePanelApp() {
   const [profileId, setProfileId] = useState<string>('')
   const [fields, setFields] = useState<MappedField[]>([])
   const [fieldTypes, setFieldTypes] = useState<Record<string, string>>({})
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({})
   const [fileAttachments, setFileAttachments] = useState<Record<string, StagedFileAttachment>>({})
   const [hasInspected, setHasInspected] = useState(false)
   const [modalBlocking, setModalBlocking] = useState(false)
@@ -146,20 +177,36 @@ export function SidePanelApp() {
       const list = (await res.json()) as ProfileDTO[]
       setProfiles(list)
 
-      if (hasChrome && chrome.storage?.local) {
-        const stored = await chrome.storage.local.get(['selectedProfileId'])
-        const saved = typeof stored.selectedProfileId === 'string' ? stored.selectedProfileId : ''
-        if (saved && list.some((p) => String(p.id) === saved)) {
-          setProfileId(saved)
-          return
+      let activeHost = ''
+      if (hasChrome && chrome.tabs) {
+        try {
+          const tab = await queryActiveTab()
+          activeHost = getHostKey(tab.url)
+        } catch {
+          activeHost = ''
         }
       }
-      const preferred =
-        list.find(
-          (p) =>
-            p.structured_data &&
-            ('contact_email' in p.structured_data || 'tax_id' in p.structured_data)
-        ) ?? list[0]
+
+      if (hasChrome && chrome.storage?.local) {
+        const stored = await chrome.storage.local.get(['selectedProfileByHost', 'selectedProfileId'])
+        const byHost =
+          stored.selectedProfileByHost && typeof stored.selectedProfileByHost === 'object'
+            ? (stored.selectedProfileByHost as Record<string, string>)
+            : {}
+        const hostSaved = activeHost ? byHost[activeHost] : ''
+        if (hostSaved && list.some((p) => String(p.id) === hostSaved)) {
+          setProfileId(hostSaved)
+          return
+        }
+        if (!activeHost) {
+          const saved = typeof stored.selectedProfileId === 'string' ? stored.selectedProfileId : ''
+          if (saved && list.some((p) => String(p.id) === saved)) {
+            setProfileId(saved)
+            return
+          }
+        }
+      }
+      const preferred = pickDefaultProfileForHost(list, activeHost)
       if (preferred) setProfileId(String(preferred.id))
     } catch (err) {
       setError(
@@ -263,13 +310,16 @@ export function SidePanelApp() {
     [hasChrome, profiles]
   )
 
+  const profilesRef = useRef(profiles)
+
   useEffect(() => {
     hasInspectedRef.current = hasInspected
     profileIdRef.current = profileId
     busyRef.current = busyAction
     pageUrlRef.current = pageMeta.url
+    profilesRef.current = profiles
     inspectRef.current = inspectAndMap
-  }, [hasInspected, profileId, busyAction, pageMeta.url, inspectAndMap])
+  }, [hasInspected, profileId, busyAction, pageMeta.url, profiles, inspectAndMap])
 
   useEffect(() => {
     void loadProfiles()
@@ -302,8 +352,32 @@ export function SidePanelApp() {
           setStepChanged(false)
           return
         }
-        if (tab.url !== pageUrlRef.current && profileIdRef.current) {
-          void inspectRef.current(false, { autoSynced: true })
+        if (tab.url !== pageUrlRef.current) {
+          const prevHost = getHostKey(pageUrlRef.current)
+          const nextHost = getHostKey(tab.url)
+          let nextProfileId = profileIdRef.current
+          if (nextHost && nextHost !== prevHost && profilesRef.current.length > 0) {
+            const stored = await chrome.storage?.local?.get(['selectedProfileByHost'])
+            const byHost =
+              stored?.selectedProfileByHost && typeof stored.selectedProfileByHost === 'object'
+                ? (stored.selectedProfileByHost as Record<string, string>)
+                : {}
+            const savedForHost = byHost[nextHost]
+            const resolved =
+              savedForHost && profilesRef.current.some((p) => String(p.id) === savedForHost)
+                ? savedForHost
+                : String(pickDefaultProfileForHost(profilesRef.current, nextHost)?.id ?? '')
+            if (resolved) {
+              nextProfileId = resolved
+              setProfileId(resolved)
+            }
+          }
+          if (nextProfileId) {
+            void inspectRef.current(false, {
+              autoSynced: true,
+              overrideProfileId: nextProfileId,
+            })
+          }
         }
       } catch {
         // Ignore transient tab-query errors while switching windows
@@ -336,7 +410,27 @@ export function SidePanelApp() {
   const selectProfile = (nextId: string) => {
     setProfileId(nextId)
     if (hasChrome && chrome.storage?.local) {
-      void chrome.storage.local.set({ selectedProfileId: nextId })
+      void (async () => {
+        const stored = await chrome.storage.local.get(['selectedProfileByHost'])
+        const byHost =
+          stored.selectedProfileByHost && typeof stored.selectedProfileByHost === 'object'
+            ? (stored.selectedProfileByHost as Record<string, string>)
+            : {}
+        let host = getHostKey(pageUrlRef.current)
+        if (!host && chrome.tabs) {
+          try {
+            const tab = await queryActiveTab()
+            host = getHostKey(tab.url)
+          } catch {
+            host = ''
+          }
+        }
+        if (host) byHost[host] = nextId
+        await chrome.storage.local.set({
+          selectedProfileId: nextId,
+          selectedProfileByHost: byHost,
+        })
+      })()
     }
     if (hasInspected && busyAction === null && nextId) {
       void inspectAndMap(false, { overrideProfileId: nextId })
@@ -397,6 +491,12 @@ export function SidePanelApp() {
           : `Injected ${okCount} of ${toInject.length} fields cleanly.`
       )
 
+      const sanitizedMappings = fields.map((f) =>
+        fieldTypes[f.field_id] === 'password' && f.value
+          ? { ...f, value: '***' }
+          : f
+      )
+
       await fetch(`${API_BASE}/api/autofill/logs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -409,7 +509,7 @@ export function SidePanelApp() {
           ai_matched_count: stats.ai,
           injected_count: okCount,
           tokens_used: stats.tokens,
-          field_mappings: fields,
+          field_mappings: sanitizedMappings,
         }),
       })
     } catch (err) {
@@ -740,21 +840,52 @@ export function SidePanelApp() {
                       </label>
                     </div>
                   ) : (
-                    <Input
-                      aria-label={`Value for ${field.label}`}
-                      className="h-7 bg-background text-xs"
-                      value={field.value}
-                      placeholder="Enter or override value…"
-                      onChange={(e) => {
-                        const val = e.target.value
-                        setFields((prev) =>
-                          prev.map((item) =>
-                            item.field_id === field.field_id ? { ...item, value: val } : item
+                    <div className="relative flex items-center">
+                      <Input
+                        type={
+                          fieldTypes[field.field_id] === 'password' &&
+                          !revealedPasswords[field.field_id]
+                            ? 'password'
+                            : 'text'
+                        }
+                        aria-label={`Value for ${field.label}`}
+                        className={`h-7 bg-background text-xs ${
+                          fieldTypes[field.field_id] === 'password' ? 'pr-8' : ''
+                        }`}
+                        value={field.value}
+                        placeholder="Enter or override value…"
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setFields((prev) =>
+                            prev.map((item) =>
+                              item.field_id === field.field_id ? { ...item, value: val } : item
+                            )
                           )
-                        )
-                        setSelected((prev) => ({ ...prev, [field.field_id]: Boolean(val) }))
-                      }}
-                    />
+                          setSelected((prev) => ({ ...prev, [field.field_id]: Boolean(val) }))
+                        }}
+                      />
+                      {fieldTypes[field.field_id] === 'password' && (
+                        <button
+                          type="button"
+                          aria-label={
+                            revealedPasswords[field.field_id] ? 'Hide password' : 'Show password'
+                          }
+                          onClick={() =>
+                            setRevealedPasswords((prev) => ({
+                              ...prev,
+                              [field.field_id]: !prev[field.field_id],
+                            }))
+                          }
+                          className="absolute right-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                        >
+                          {revealedPasswords[field.field_id] ? (
+                            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                    </div>
                   )}
                   {injectionResults[field.field_id] && !injectionResults[field.field_id].ok && (
                     <div className="text-[11px] text-red-600">

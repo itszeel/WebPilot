@@ -145,12 +145,24 @@ export function AutomationsPage({
   const activeRunSummary = wfRuns.find((r) => r.id === selectedRunId) ?? wfRuns[0] ?? null
   const activeRunId = activeRunSummary?.id ?? null
 
-  const recommendedProfile =
-    profiles.find(
-      (p) =>
-        p.structured_data &&
-        ('contact_email' in p.structured_data || 'tax_id' in p.structured_data)
-    ) ?? profiles[0]
+  const recommendedProfile = useMemo(() => {
+    if (
+      activeWf?.session_name === 'saucedemo' ||
+      activeWf?.target_url.includes('saucedemo.com')
+    ) {
+      const cred = profiles.find(
+        (p) => p.structured_data && 'username' in p.structured_data
+      )
+      if (cred) return cred
+    }
+    return (
+      profiles.find(
+        (p) =>
+          p.structured_data &&
+          ('contact_email' in p.structured_data || 'tax_id' in p.structured_data)
+      ) ?? profiles[0]
+    )
+  }, [activeWf, profiles])
 
   const effectiveProfileId =
     selectedProfileId !== undefined &&
@@ -240,6 +252,7 @@ export function AutomationsPage({
     setSelectedWfId(wfId)
     setSelectedRunId(null)
     setSelectedStepId(null)
+    setSelectedProfileId(undefined)
     setNotice(null)
     setUrlSelection(wfId, null)
   }

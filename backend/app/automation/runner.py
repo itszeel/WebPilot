@@ -39,7 +39,7 @@ from app.security.secrets import SecretCipher, mask_secrets
 from app.storage.artifacts import ArtifactStore
 
 _SECRET_PATTERN = re.compile(r"\{\{secret:([a-zA-Z0-9_.-]+)\}\}")
-_PROFILE_PATTERN = re.compile(r"\{\{profile\.([a-zA-Z0-9_.-]+)\}\}")
+_PROFILE_PATTERN = re.compile(r"\{\{profile\.([a-zA-Z0-9_.-]+)(?:\|([^}]*))?\}\}")
 logger = logging.getLogger(__name__)
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -355,10 +355,15 @@ class WorkflowRunner:
         text = _SECRET_PATTERN.sub(
             lambda m: secrets_plain.get(m.group(1), ""), template
         )
-        text = _PROFILE_PATTERN.sub(
-            lambda m: str(profile_data.get(m.group(1), "")), text
-        )
-        return text
+
+        def _sub_profile(match: re.Match[str]) -> str:
+            key, fallback = match.group(1), match.group(2)
+            val = profile_data.get(key)
+            if val not in (None, ""):
+                return str(val)
+            return fallback if fallback is not None else ""
+
+        return _PROFILE_PATTERN.sub(_sub_profile, text)
 
     @staticmethod
     def _enter_frame(page: Page, spec: dict[str, Any]) -> FrameLocator:

@@ -50,6 +50,15 @@ _ALIASES: dict[str, str] = {
     "notes": "notes",
     "routingnotes": "notes",
     "billinginstructions": "notes",
+    "user": "username",
+    "userid": "username",
+    "username": "username",
+    "login": "username",
+    "accountname": "username",
+    "pass": "password",
+    "pwd": "password",
+    "passcode": "password",
+    "password": "password",
 }
 
 _SECONDARY_ALIASES: dict[str, str] = {

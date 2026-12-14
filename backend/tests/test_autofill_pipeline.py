@@ -222,3 +222,44 @@ async def test_autofill_map_caches_llm_results_and_skips_file_inputs(tmp_path) -
             third = await client.post("/api/autofill/map", json=payload)
             assert third.status_code == 200
             assert len(runnable.invocations) == 2
+
+            # Seeded SauceDemo profile resolves Swag Labs login & checkout at 0 LLM tokens
+            sauce_prof = next(p for p in profiles if "SauceDemo" in p["name"])
+            sauce_resp = await client.post(
+                "/api/autofill/map",
+                json={
+                    "profile_id": sauce_prof["id"],
+                    "page_url": "https://www.saucedemo.com/",
+                    "page_title": "Swag Labs",
+                    "fields": [
+                        {
+                            "field_id": "s1",
+                            "name": "user-name",
+                            "id": "user-name",
+                            "placeholder": "Username",
+                            "aria_label": "Username",
+                        },
+                        {
+                            "field_id": "s2",
+                            "input_type": "password",
+                            "name": "password",
+                            "id": "password",
+                            "placeholder": "Password",
+                            "aria_label": "Password",
+                        },
+                        {"field_id": "s3", "name": "firstName", "placeholder": "First Name"},
+                        {"field_id": "s4", "name": "lastName", "placeholder": "Last Name"},
+                        {"field_id": "s5", "name": "postalCode", "placeholder": "Zip/Postal Code"},
+                    ],
+                },
+            )
+            assert sauce_resp.status_code == 200
+            sauce_body = sauce_resp.json()
+            assert sauce_body["tokens_used"] == 0
+            assert sauce_body["fuzzy_matched_count"] == 5
+            by_fid = {m["field_id"]: m for m in sauce_body["mapped_fields"]}
+            assert by_fid["s1"]["value"] == "standard_user"
+            assert by_fid["s2"]["value"] == "secret_sauce"
+            assert by_fid["s3"]["value"] == "Jane"
+            assert by_fid["s4"]["value"] == "Doe"
+            assert by_fid["s5"]["value"] == "94105"

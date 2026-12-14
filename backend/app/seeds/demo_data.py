@@ -17,12 +17,134 @@ _ACME_DEFAULT_DATA: dict[str, str] = {
     "notes": "Preferred hardware automation vendor.",
 }
 
+_SAUCEDEMO_PROFILE_DATA: dict[str, str] = {
+    "username": "standard_user",
+    "password": "secret_sauce",
+    "first_name": "Jane",
+    "last_name": "Doe",
+    "postal_code": "94105",
+}
+
 _SAUCEDEMO_LOCATORS: dict[int, list[dict[str, str]]] = {
     2: [{"strategy": "css", "value": "[data-test='username']"}, {"strategy": "css", "value": "#user-name"}],
     3: [{"strategy": "css", "value": "[data-test='password']"}, {"strategy": "css", "value": "#password"}],
     4: [{"strategy": "css", "value": "[data-test='login-button']"}, {"strategy": "css", "value": "#login-button"}],
     5: [{"strategy": "css", "value": "[data-test='title']"}, {"strategy": "css", "value": ".title"}],
 }
+
+_SAUCEDEMO_STEPS: list[tuple[int, str, str, list[dict[str, str]], str | None, bool]] = [
+    (1, "Open SauceDemo", "goto", [], "https://www.saucedemo.com/", False),
+    (
+        2,
+        "Fill Username",
+        "fill",
+        _SAUCEDEMO_LOCATORS[2],
+        "{{profile.username|standard_user}}",
+        False,
+    ),
+    (
+        3,
+        "Fill Password",
+        "fill",
+        _SAUCEDEMO_LOCATORS[3],
+        "{{profile.password|secret_sauce}}",
+        True,
+    ),
+    (4, "Click Login", "click", _SAUCEDEMO_LOCATORS[4], None, False),
+    (5, "Assert Products Title", "assert_text", _SAUCEDEMO_LOCATORS[5], "Products", False),
+    (
+        6,
+        "Add Backpack to Cart",
+        "click",
+        [
+            {"strategy": "css", "value": "[data-test='add-to-cart-sauce-labs-backpack']"},
+            {"strategy": "css", "value": "#add-to-cart-sauce-labs-backpack"},
+        ],
+        None,
+        False,
+    ),
+    (
+        7,
+        "Assert Cart Badge",
+        "assert_text",
+        [
+            {"strategy": "css", "value": "[data-test='shopping-cart-badge']"},
+            {"strategy": "css", "value": ".shopping_cart_badge"},
+        ],
+        "1",
+        False,
+    ),
+    (
+        8,
+        "Open Shopping Cart",
+        "click",
+        [
+            {"strategy": "css", "value": "[data-test='shopping-cart-link']"},
+            {"strategy": "css", "value": ".shopping_cart_link"},
+        ],
+        None,
+        False,
+    ),
+    (
+        9,
+        "Click Checkout",
+        "click",
+        [{"strategy": "css", "value": "[data-test='checkout']"}, {"strategy": "css", "value": "#checkout"}],
+        None,
+        False,
+    ),
+    (
+        10,
+        "Fill First Name",
+        "fill",
+        [{"strategy": "css", "value": "[data-test='firstName']"}, {"strategy": "css", "value": "#first-name"}],
+        "{{profile.first_name|Jane}}",
+        False,
+    ),
+    (
+        11,
+        "Fill Last Name",
+        "fill",
+        [{"strategy": "css", "value": "[data-test='lastName']"}, {"strategy": "css", "value": "#last-name"}],
+        "{{profile.last_name|Doe}}",
+        False,
+    ),
+    (
+        12,
+        "Fill Postal Code",
+        "fill",
+        [{"strategy": "css", "value": "[data-test='postalCode']"}, {"strategy": "css", "value": "#postal-code"}],
+        "{{profile.postal_code|94105}}",
+        False,
+    ),
+    (
+        13,
+        "Continue to Overview",
+        "click",
+        [{"strategy": "css", "value": "[data-test='continue']"}, {"strategy": "css", "value": "#continue"}],
+        None,
+        False,
+    ),
+    (
+        14,
+        "Finish Order",
+        "click",
+        [{"strategy": "css", "value": "[data-test='finish']"}, {"strategy": "css", "value": "#finish"}],
+        None,
+        False,
+    ),
+    (
+        15,
+        "Assert Order Confirmation",
+        "assert_text",
+        [
+            {"strategy": "css", "value": "[data-test='complete-header']"},
+            {"strategy": "css", "value": ".complete-header"},
+        ],
+        "Thank you for your order!",
+        False,
+    ),
+]
 
 
 async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> None:
@@ -52,10 +174,17 @@ async def seed_demo_data(session_factory: async_sessionmaker[AsyncSession]) -> N
                             "company_name": "WebPilot Labs",
                         },
                     ),
+                    Profile(
+                        name="SauceDemo — Swag Labs (standard_user)",
+                        source_type="json",
+                        raw_filename="saucedemo_login.json",
+                        structured_data=dict(_SAUCEDEMO_PROFILE_DATA),
+                    ),
                 ]
             )
         else:
             await _upgrade_acme_profile(session)
+            await _ensure_saucedemo_profile(session)
 
         existing_wf = await session.scalar(select(Workflow.id).limit(1))
         if existing_wf is None:
@@ -84,6 +213,22 @@ async def _upgrade_acme_profile(session: AsyncSession) -> None:
             changed = True
     if changed:
         acme.structured_data = data
+
+
+async def _ensure_saucedemo_profile(session: AsyncSession) -> None:
+    """Ensure existing databases also get the SauceDemo login/checkout profile."""
+    existing = await session.scalar(
+        select(Profile).where(Profile.raw_filename == "saucedemo_login.json")
+    )
+    if existing is None:
+        session.add(
+            Profile(
+                name="SauceDemo — Swag Labs (standard_user)",
+                source_type="json",
+                raw_filename="saucedemo_login.json",
+                structured_data=dict(_SAUCEDEMO_PROFILE_DATA),
+            )
+        )
 
 
 async def _upgrade_mock_portal_timeouts(session: AsyncSession) -> None:
@@ -126,7 +271,7 @@ async def _upgrade_mock_portal_timeouts(session: AsyncSession) -> None:
 
 
 async def _upgrade_saucedemo_locators(session: AsyncSession) -> None:
-    """Upgrade legacy SauceDemo `testid` selectors (data-testid) to data-test/CSS."""
+    """Upgrade SauceDemo workflow to valid data-test/CSS selectors and full checkout flow."""
     wf = await session.scalar(
         select(Workflow)
         .where(Workflow.session_name == "saucedemo")
@@ -134,11 +279,39 @@ async def _upgrade_saucedemo_locators(session: AsyncSession) -> None:
     )
     if wf is None:
         return
-    legacy_step2 = next((s for s in wf.steps if s.step_order == 2), None)
-    if legacy_step2 and legacy_step2.locator_chain == [{"strategy": "testid", "value": "username"}]:
-        for step in wf.steps:
-            if step.step_order in _SAUCEDEMO_LOCATORS:
-                step.locator_chain = _SAUCEDEMO_LOCATORS[step.step_order]
+    by_order = {s.step_order: s for s in wf.steps}
+    legacy_step2 = by_order.get(2)
+    needs_locator_upgrade = bool(
+        legacy_step2 and legacy_step2.locator_chain == [{"strategy": "testid", "value": "username"}]
+    )
+    needs_checkout_steps = len(wf.steps) < len(_SAUCEDEMO_STEPS)
+    if not needs_locator_upgrade and not needs_checkout_steps:
+        return
+
+    wf.name = "SauceDemo — Full E-Commerce Checkout"
+    wf.description = (
+        "Logs in, adds Sauce Labs Backpack to cart, fills checkout details from profile, "
+        "and asserts order confirmation at 0 LLM tokens."
+    )
+    for order, name, action, locators, tmpl, mask in _SAUCEDEMO_STEPS:
+        existing = by_order.get(order)
+        if existing is not None:
+            existing.name = name
+            existing.action_type = action
+            existing.locator_chain = locators
+            existing.input_template = tmpl
+            existing.mask_in_logs = mask
+        else:
+            wf.steps.append(
+                WorkflowStep(
+                    step_order=order,
+                    name=name,
+                    action_type=action,
+                    locator_chain=locators,
+                    input_template=tmpl,
+                    mask_in_logs=mask,
+                )
+            )
 
 
 def _add_mock_portal_workflow(session: AsyncSession) -> None:
@@ -272,46 +445,23 @@ def _add_the_internet_workflow(session: AsyncSession) -> None:
 
 def _add_saucedemo_workflow(session: AsyncSession) -> None:
     wf = Workflow(
-        name="SauceDemo — Login & Inventory Check",
-        description="Demonstrates deterministic login and inventory verification on saucedemo.com.",
+        name="SauceDemo — Full E-Commerce Checkout",
+        description=(
+            "Logs in, adds Sauce Labs Backpack to cart, fills checkout details from profile, "
+            "and asserts order confirmation at 0 LLM tokens."
+        ),
         target_url="https://www.saucedemo.com/",
         session_name="saucedemo",
     )
     wf.steps = [
         WorkflowStep(
-            step_order=1,
-            name="Open SauceDemo",
-            action_type="goto",
-            locator_chain=[],
-            input_template="https://www.saucedemo.com/",
-        ),
-        WorkflowStep(
-            step_order=2,
-            name="Fill Username",
-            action_type="fill",
-            locator_chain=_SAUCEDEMO_LOCATORS[2],
-            input_template="standard_user",
-        ),
-        WorkflowStep(
-            step_order=3,
-            name="Fill Password",
-            action_type="fill",
-            locator_chain=_SAUCEDEMO_LOCATORS[3],
-            input_template="secret_sauce",
-            mask_in_logs=True,
-        ),
-        WorkflowStep(
-            step_order=4,
-            name="Click Login",
-            action_type="click",
-            locator_chain=_SAUCEDEMO_LOCATORS[4],
-        ),
-        WorkflowStep(
-            step_order=5,
-            name="Assert Products Title",
-            action_type="assert_text",
-            locator_chain=_SAUCEDEMO_LOCATORS[5],
-            input_template="Products",
-        ),
+            step_order=order,
+            name=name,
+            action_type=action,
+            locator_chain=locators,
+            input_template=tmpl,
+            mask_in_logs=mask,
+        )
+        for order, name, action, locators, tmpl, mask in _SAUCEDEMO_STEPS
     ]
     session.add(wf)
