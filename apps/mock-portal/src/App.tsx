@@ -182,7 +182,7 @@ export function App() {
         </header>
 
         <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-          <DialogContent showCloseButton={false}>
+          <DialogContent showCloseButton={false} className="w-full max-w-[calc(100vw-2rem)] sm:max-w-md">
             <DialogHeader>
               <DialogTitle>Quarterly Platform Notice</DialogTitle>
               <DialogDescription>

@@ -490,7 +490,7 @@ export function DataVaultPage({ profiles, secrets, onRefresh }: Props) {
       </div>
 
       <Dialog open={confirmDelete !== null} onOpenChange={(open) => !open && setConfirmDelete(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-full max-w-[calc(100vw-2rem)] sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
               Delete {confirmDelete?.kind === 'secret' ? 'Secret' : 'Profile'}?

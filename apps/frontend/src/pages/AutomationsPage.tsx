@@ -1096,7 +1096,7 @@ export function AutomationsPage({
       )}
 
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="flex max-h-[90vh] w-full max-w-[calc(100vw-2rem)] flex-col overflow-hidden sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>{editingId === null ? 'New Workflow JSON' : 'Edit Workflow JSON'}</DialogTitle>
             <DialogDescription>
@@ -1104,23 +1104,23 @@ export function AutomationsPage({
             </DialogDescription>
           </DialogHeader>
           {editorError && (
-            <Alert variant="destructive" className="border-red-200 bg-red-50 text-red-700">
+            <Alert variant="destructive" className="shrink-0 border-red-200 bg-red-50 text-red-700">
               <AlertDescription className="text-xs">{editorError}</AlertDescription>
             </Alert>
           )}
-          <div className="space-y-1.5">
+          <div className="flex min-h-0 flex-1 flex-col space-y-1.5 overflow-hidden">
             <Label htmlFor="workflow-json-textarea" className="text-xs">
               Workflow Definition (JSON)
             </Label>
             <Textarea
               id="workflow-json-textarea"
               spellCheck={false}
-              className="h-80 bg-background font-mono text-xs"
+              className="h-[52vh] min-h-[300px] max-h-[58vh] w-full resize-none overflow-y-auto bg-background p-3 font-mono text-xs leading-relaxed [field-sizing:fixed]"
               value={jsonText}
               onChange={(e) => setJsonText(e.target.value)}
             />
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0">
             <Button variant="outline" onClick={() => setEditorOpen(false)}>
               Cancel
             </Button>
@@ -1130,7 +1130,7 @@ export function AutomationsPage({
       </Dialog>
 
       <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-full max-w-[calc(100vw-2rem)] sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Workflow?</DialogTitle>
             <DialogDescription>
