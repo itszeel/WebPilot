@@ -1,8 +1,15 @@
 import { getRegisteredElement } from './inspector'
 
+export interface FileAttachmentPayload {
+  name: string
+  mime_type: string
+  content_base64: string
+}
+
 export interface InjectionPayloadItem {
   field_id: string
   value: string
+  file?: FileAttachmentPayload
 }
 
 export interface InjectionResultItem {
@@ -53,6 +60,24 @@ function injectCheckboxOrRadio(el: HTMLInputElement, value: string): void {
   }
 }
 
+function injectFileInput(el: HTMLInputElement, attachment?: FileAttachmentPayload): boolean {
+  if (!attachment?.content_base64 || !attachment.name) return false
+  const binary = window.atob(attachment.content_base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  const file = new File([bytes], attachment.name, {
+    type: attachment.mime_type || 'application/octet-stream',
+  })
+  const dt = new DataTransfer()
+  dt.items.add(file)
+  el.files = dt.files
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+  return true
+}
+
 function injectSelect(el: HTMLSelectElement, value: string): boolean {
   const target = value.trim().toLowerCase()
   const match = Array.from(el.options).find(
@@ -93,6 +118,13 @@ export async function injectFormValues(
       } else if (el instanceof HTMLSelectElement) {
         const ok = injectSelect(el, item.value)
         results.push(ok ? { field_id: item.field_id, ok: true } : { field_id: item.field_id, ok: false, error: 'No matching select option' })
+      } else if (el instanceof HTMLInputElement && el.type === 'file') {
+        const ok = injectFileInput(el, item.file)
+        results.push(
+          ok
+            ? { field_id: item.field_id, ok: true }
+            : { field_id: item.field_id, ok: false, error: 'Attach or select a document first' }
+        )
       } else if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
         injectCheckboxOrRadio(el, item.value)
         results.push({ field_id: item.field_id, ok: true })

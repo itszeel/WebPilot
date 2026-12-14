@@ -87,7 +87,7 @@ async def _upgrade_acme_profile(session: AsyncSession) -> None:
 
 
 async def _upgrade_mock_portal_timeouts(session: AsyncSession) -> None:
-    """Keep Mock Portal SPA form steps snappy so ?broken=1 heals quickly."""
+    """Keep Mock Portal SPA steps aligned with the 4-step wizard and snappy timeouts."""
     wf = await session.scalar(
         select(Workflow)
         .where(Workflow.session_name == "mock_portal")
@@ -95,8 +95,33 @@ async def _upgrade_mock_portal_timeouts(session: AsyncSession) -> None:
     )
     if wf is None:
         return
+    has_step3 = any(
+        any(loc.get("value") == "step3-continue-btn" for loc in (s.locator_chain or []))
+        for s in wf.steps
+    )
+    if not has_step3:
+        for step in list(wf.steps):
+            if step.step_order >= 8:
+                step.step_order += 1
+        step8 = next((s for s in wf.steps if s.step_order == 9), None)
+        if step8 is not None:
+            step8.name = "Continue to Review"
+            step8.locator_chain = [{"strategy": "testid", "value": "step3-continue-btn"}]
+        wf.steps.append(
+            WorkflowStep(
+                step_order=8,
+                name="Continue to Document Upload",
+                action_type="click",
+                locator_chain=[{"strategy": "testid", "value": "step2-continue-btn"}],
+                timeout_ms=1200,
+            )
+        )
+        wf.description = (
+            "Runs 4-step React portal at http://localhost:5174. Switch target_url to "
+            "?broken=1 to test compound modal+selector self-healing and 0-token replay."
+        )
     for step in wf.steps:
-        if 2 <= step.step_order <= 9 and (step.timeout_ms is None or step.timeout_ms > 1200):
+        if 2 <= step.step_order <= 10 and (step.timeout_ms is None or step.timeout_ms > 1200):
             step.timeout_ms = 1200
 
 
@@ -120,7 +145,7 @@ def _add_mock_portal_workflow(session: AsyncSession) -> None:
     wf = Workflow(
         name="Mock Portal — Vendor Onboarding (Fault-Injection Demo)",
         description=(
-            "Runs 3-step React portal at http://localhost:5174. Switch target_url to "
+            "Runs 4-step React portal at http://localhost:5174. Switch target_url to "
             "?broken=1 to test compound modal+selector self-healing and 0-token replay."
         ),
         target_url="http://localhost:5174",
@@ -172,20 +197,27 @@ def _add_mock_portal_workflow(session: AsyncSession) -> None:
         ),
         (
             8,
-            "Continue to Review",
+            "Continue to Document Upload",
             "click",
             [{"strategy": "testid", "value": "step2-continue-btn"}],
             None,
         ),
         (
             9,
+            "Continue to Review",
+            "click",
+            [{"strategy": "testid", "value": "step3-continue-btn"}],
+            None,
+        ),
+        (
+            10,
             "Submit Onboarding",
             "click",
             [{"strategy": "testid", "value": "submit-portal-btn"}],
             None,
         ),
         (
-            10,
+            11,
             "Assert Receipt",
             "assert_text",
             [{"strategy": "testid", "value": "submission-receipt"}],
@@ -199,7 +231,7 @@ def _add_mock_portal_workflow(session: AsyncSession) -> None:
             action_type=action,
             locator_chain=locators,
             input_template=tmpl,
-            timeout_ms=1200 if 2 <= order <= 9 else None,
+            timeout_ms=1200 if 2 <= order <= 10 else None,
         )
         for order, name, action, locators, tmpl in wf_steps
     ]

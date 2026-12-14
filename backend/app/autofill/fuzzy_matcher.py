@@ -48,6 +48,15 @@ _ALIASES: dict[str, str] = {
     "agreeterms": "agree_terms",
     "iconfirmvendoronboardingdetailsareaccurate": "agree_terms",
     "notes": "notes",
+    "routingnotes": "notes",
+    "billinginstructions": "notes",
+}
+
+_SECONDARY_ALIASES: dict[str, str] = {
+    "contactemail": "email",
+    "billingcontactemail": "email",
+    "workemail": "email",
+    "email": "contact_email",
 }
 
 
@@ -96,6 +105,11 @@ def fuzzy_match_fields(
             if canon in normalized_profile:
                 best_key, best_val = normalized_profile[canon]
                 best_score = 0.96
+                break
+            secondary = _SECONDARY_ALIASES.get(cand) or _SECONDARY_ALIASES.get(canon)
+            if secondary and _normalize(secondary) in normalized_profile:
+                best_key, best_val = normalized_profile[_normalize(secondary)]
+                best_score = 0.92
                 break
             for p_norm, (orig_key, orig_val) in normalized_profile.items():
                 score = difflib.SequenceMatcher(None, canon, p_norm).ratio()

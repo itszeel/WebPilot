@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_llm_factory
 from app.autofill.doc_parser import parse_document
-from app.db.models import Profile
+from app.db.models import FieldMappingCache, Profile
 from app.llm.factory import LLMClientFactory
 from app.schemas.api import ProfileIn, ProfileOut
 
@@ -72,6 +72,7 @@ async def update_profile(
         raise HTTPException(status_code=404, detail="Profile not found")
     profile.name = payload.name
     profile.structured_data = payload.structured_data
+    await db.execute(delete(FieldMappingCache).where(FieldMappingCache.profile_id == profile_id))
     await db.commit()
     await db.refresh(profile)
     return profile
@@ -82,5 +83,6 @@ async def delete_profile(profile_id: int, db: AsyncSession = Depends(get_db)) ->
     profile = await db.get(Profile, profile_id)
     if profile is None:
         raise HTTPException(status_code=404, detail="Profile not found")
+    await db.execute(delete(FieldMappingCache).where(FieldMappingCache.profile_id == profile_id))
     await db.delete(profile)
     await db.commit()

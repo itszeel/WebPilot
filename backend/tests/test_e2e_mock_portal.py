@@ -74,6 +74,7 @@ class _FaultInjectionHealer:
             "Fill Tax ID": LocatorSpec(strategy="testid", value="ein-tax-code-v2"),
             "Accept Terms": LocatorSpec(strategy="testid", value="consent-policy-v2"),
             "Continue to Step 2": LocatorSpec(strategy="testid", value="wizard-next-v2"),
+            "Continue to Document Upload": LocatorSpec(strategy="testid", value="wizard-docs-v2"),
             "Continue to Review": LocatorSpec(strategy="testid", value="wizard-review-v2"),
             "Submit Onboarding": LocatorSpec(strategy="testid", value="finalize-onboarding-v2"),
         }

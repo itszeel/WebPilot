@@ -188,3 +188,19 @@ class AutofillLog(Base):
     tokens_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     field_mappings: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class FieldMappingCache(Base):
+    """Persistent Stage-2 LLM mapping cache to avoid repeated token spend on re-inspect."""
+
+    __tablename__ = "field_mapping_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    cache_key: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    profile_key: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    date_format: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

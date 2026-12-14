@@ -51,9 +51,13 @@ async def test_extension_content_script_inspects_and_injects_controlled_react_in
         await page.add_init_script(
             """
             window.__wpHandlers = [];
+            window.__wpStepEvents = [];
             window.chrome = {
               runtime: {
-                sendMessage: () => Promise.resolve(),
+                sendMessage: (msg) => {
+                  window.__wpStepEvents.push(msg);
+                  return Promise.resolve();
+                },
                 onMessage: {
                   addListener: (fn) => window.__wpHandlers.push(fn),
                 },
@@ -116,18 +120,51 @@ async def test_extension_content_script_inspects_and_injects_controlled_react_in
             # Unmatched select reports per-field failure without aborting remaining fields
             assert results[by_name["vendor_tier"]["field_id"]]["ok"] is False
 
-            # Confirm React state actually updated (advance through Steps 1 -> 2 -> 3 -> Receipt)
+            # Confirm React state actually updated and step-change + file upload steps work end-to-end
             assert (
                 await page.get_by_test_id("invoice-date-input").input_value()
                 == "2026-12-31"
             )
             await page.get_by_test_id("step1-continue-btn").click()
+            await page.wait_for_timeout(350)
+            step_events = await page.evaluate("() => window.__wpStepEvents")
+            assert any(e.get("action") == "STEP_FIELDS_CHANGED" for e in step_events)
+
+            step2_inspected = await page.evaluate("() => window.__wpSend({ action: 'INSPECT_FORM' })")
+            notes_field = next(f for f in step2_inspected["fields"] if f["name"] == "notes")
+            await page.evaluate(
+                "(items) => window.__wpSend({ action: 'INJECT_VALUES', items })",
+                [{"field_id": notes_field["field_id"], "value": "Priority freight lane"}],
+            )
+
             await page.get_by_test_id("step2-continue-btn").click()
+            await page.wait_for_timeout(350)
+            step3_inspected = await page.evaluate("() => window.__wpSend({ action: 'INSPECT_FORM' })")
+            file_field = next(f for f in step3_inspected["fields"] if f["input_type"] == "file")
+            file_inject = await page.evaluate(
+                "(items) => window.__wpSend({ action: 'INJECT_VALUES', items })",
+                [
+                    {
+                        "field_id": file_field["field_id"],
+                        "value": "acme_vendor.json",
+                        "file": {
+                            "name": "acme_vendor.json",
+                            "mime_type": "application/json",
+                            "content_base64": "eyJjb21wYW55X25hbWUiOiAiQWNtZSJ9",
+                        },
+                    }
+                ],
+            )
+            assert file_inject["results"][0]["ok"] is True
+
+            await page.get_by_test_id("step3-continue-btn").click()
             await page.get_by_test_id("submit-portal-btn").click()
             receipt_text = await page.get_by_test_id("submission-receipt").inner_text()
             assert "Acme Robotics Inc." in receipt_text
             assert "ops@acme.io" in receipt_text
             assert "2026-12-31" in receipt_text
             assert "Priority (12h)" in receipt_text
+            assert "acme_vendor.json" in receipt_text
+            assert "Priority freight lane" in receipt_text
         finally:
             await browser.close()

@@ -141,3 +141,84 @@ async def test_ai_mapper_sends_keys_only_when_pii_redacted() -> None:
     assert by_id["f1"].value == "Jane"
     assert by_id["f2"].method == "ai"
     assert by_id["f2"].value == "999-12-3456"
+
+
+@pytest.mark.asyncio
+async def test_autofill_map_caches_llm_results_and_skips_file_inputs(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from cryptography.fernet import Fernet
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import create_app
+
+    settings = AppSettings()
+    settings.env.database_url = f"sqlite+aiosqlite:///{tmp_path / 'cache_test.db'}"
+    settings.env.webpilot_secret_key = Fernet.generate_key().decode("utf-8")
+    settings.artifacts_dir = tmp_path / "artifacts"
+    settings.scheduler.enabled = False
+
+    batch = FieldMappingBatch(
+        mappings=[
+            FieldKeyMapping(field_id="f2", profile_key="tax_id", confidence=0.91),
+            FieldKeyMapping(field_id="f3", profile_key=None, confidence=0.0),
+        ]
+    )
+    runnable = _SpyStructuredRunnable(batch, total_tokens=486)
+    app = create_app(settings=settings, launch_browser=False)
+
+    async with app.router.lifespan_context(app):
+        app.state.llm_factory = _SpyLLMFactory(runnable)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            profiles = (await client.get("/api/profiles")).json()
+            acme = next(p for p in profiles if "Acme" in p["name"])
+
+            payload = {
+                "profile_id": acme["id"],
+                "page_url": "http://localhost:5174",
+                "page_title": "Vendor Portal",
+                "fields": [
+                    {"field_id": "f1", "name": "company_name", "label": "Company Name"},
+                    {"field_id": "f2", "name": "mystery_ein", "label": "Mystery EIN"},
+                    {"field_id": "f3", "name": "unknown_extra", "label": "Unknown Extra"},
+                    {
+                        "field_id": "f4",
+                        "tag": "input",
+                        "input_type": "file",
+                        "name": "supporting_document",
+                        "label": "Supporting Document",
+                    },
+                ],
+            }
+
+            first = await client.post("/api/autofill/map", json=payload)
+            assert first.status_code == 200
+            body1 = first.json()
+            assert body1["tokens_used"] == 486
+            assert body1["fuzzy_matched_count"] == 1
+            assert body1["ai_matched_count"] == 1
+            assert len(runnable.invocations) == 1
+            assert "supporting_document" not in str(runnable.invocations[0])
+
+            # Second inspect of the same form must hit SQLite cache with 0 LLM calls
+            second = await client.post("/api/autofill/map", json=payload)
+            assert second.status_code == 200
+            body2 = second.json()
+            assert body2["tokens_used"] == 0
+            assert body2["fuzzy_matched_count"] == 1
+            assert body2["ai_matched_count"] == 1
+            assert len(runnable.invocations) == 1
+            f2_second = next(m for m in body2["mapped_fields"] if m["field_id"] == "f2")
+            assert f2_second["value"] == acme["structured_data"]["tax_id"]
+
+            # Updating the profile invalidates its cache
+            upd = await client.patch(
+                f"/api/profiles/{acme['id']}",
+                json={
+                    "name": acme["name"],
+                    "structured_data": {**acme["structured_data"], "extra_ref": "REF-1"},
+                },
+            )
+            assert upd.status_code == 200
+            third = await client.post("/api/autofill/map", json=payload)
+            assert third.status_code == 200
+            assert len(runnable.invocations) == 2

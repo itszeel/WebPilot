@@ -34,6 +34,7 @@ async def test_all_eight_tables_and_workflow_run_relations() -> None:
         "step_executions",
         "repair_events",
         "autofill_logs",
+        "field_mapping_cache",
     }
     assert expected.issubset(table_names)
 

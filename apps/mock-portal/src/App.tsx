@@ -1,5 +1,13 @@
-import { useState } from 'react'
-import { AlertTriangle, CheckCircle2, FileUp, ShieldAlert } from 'lucide-react'
+import { useRef, useState, type DragEvent } from 'react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileCheck2,
+  FileUp,
+  Pencil,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -28,18 +36,36 @@ interface FormState {
   agreeTerms: boolean
   notes: string
   uploadedFilename: string
+  uploadedFileSize: number
+  uploadedFileType: string
 }
 
 const SLA_OPTIONS = ['Standard (48h)', 'Priority (12h)', 'Critical (2h)']
+
+const WIZARD_STEPS: Array<{ id: 1 | 2 | 3 | 4; short: string; title: string }> = [
+  { id: 1, short: 'Details', title: 'Step 1 of 4 — Organization & Invoice Details' },
+  { id: 2, short: 'Compliance', title: 'Step 2 of 4 — Compliance & Routing Notes' },
+  { id: 3, short: 'Documents', title: 'Step 3 of 4 — Supporting Document Upload' },
+  { id: 4, short: 'Review', title: 'Step 4 of 4 — Review & Submit' },
+]
+
+function formatBytes(bytes: number): string {
+  if (!bytes) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
 
 export function App() {
   const [faultMode, setFaultMode] = useState<FaultMode>(() => readFaultMode())
   const cfg = getFaultConfig(faultMode)
 
   const [modalOpen, setModalOpen] = useState<boolean>(cfg.showBlockingModal)
-  const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1)
   const [submitted, setSubmitted] = useState(false)
   const [slaOpen, setSlaOpen] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [form, setForm] = useState<FormState>({
     companyName: '',
     contactEmail: '',
@@ -50,7 +76,39 @@ export function App() {
     agreeTerms: false,
     notes: '',
     uploadedFilename: '',
+    uploadedFileSize: 0,
+    uploadedFileType: '',
   })
+
+  const applyUploadedFile = (file: File | null | undefined) => {
+    if (!file) {
+      setForm((prev) => ({
+        ...prev,
+        uploadedFilename: '',
+        uploadedFileSize: 0,
+        uploadedFileType: '',
+      }))
+      return
+    }
+    setForm((prev) => ({
+      ...prev,
+      uploadedFilename: file.name,
+      uploadedFileSize: file.size,
+      uploadedFileType: file.type || 'application/octet-stream',
+    }))
+  }
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setDragActive(false)
+    const file = e.dataTransfer.files?.[0]
+    if (file) {
+      applyUploadedFile(file)
+      if (fileInputRef.current && e.dataTransfer.files) {
+        fileInputRef.current.files = e.dataTransfer.files
+      }
+    }
+  }
 
   const switchMode = (nextMode: FaultMode) => {
     const url = new URL(window.location.href)
@@ -169,6 +227,8 @@ export function App() {
                 <div>Tier: <span className="text-foreground">{form.vendorTier}</span></div>
                 <div>SLA: <span className="text-foreground">{form.prioritySla}</span></div>
                 <div>Tax ID: <span className="text-foreground">{form.taxId}</span></div>
+                <div>Document: <span className="text-foreground">{form.uploadedFilename || 'None'}</span></div>
+                <div>Notes: <span className="text-foreground">{form.notes || '—'}</span></div>
               </div>
               <Button
                 size="sm"
@@ -188,30 +248,32 @@ export function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base">
-                    {step === 1 && 'Step 1 of 3 — Organization & Invoice Details'}
-                    {step === 2 && 'Step 2 of 3 — Compliance Frame & Document Upload'}
-                    {step === 3 && 'Step 3 of 3 — Review & Submit'}
+                    {WIZARD_STEPS.find((s) => s.id === step)?.title}
                   </CardTitle>
                   <CardDescription>
                     Controlled React inputs for deterministic automation and MV3 autofill.
                   </CardDescription>
                 </div>
-                <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                  {[1, 2, 3].map((n) => (
-                    <span
-                      key={n}
-                      className={`rounded-md border px-2.5 py-0.5 ${
-                        step === n
+                <nav aria-label="Onboarding steps" className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                  {WIZARD_STEPS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setStep(item.id)}
+                      aria-current={step === item.id ? 'step' : undefined}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 transition-colors ${
+                        step === item.id
                           ? 'border-[#0070F3] bg-[#EFF6FF] font-medium text-[#0070F3]'
-                          : step > n
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                            : 'border-border bg-secondary text-muted-foreground'
+                          : step > item.id
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            : 'border-border bg-secondary text-muted-foreground hover:text-foreground'
                       }`}
                     >
-                      {n}
-                    </span>
+                      <span>{item.id}.</span>
+                      <span className="hidden sm:inline">{item.short}</span>
+                    </button>
                   ))}
-                </div>
+                </nav>
               </div>
             </CardHeader>
             <Separator />
@@ -358,24 +420,7 @@ export function App() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="supporting-doc">Supporting Document (Optional)</Label>
-                    <div className="flex items-center gap-2">
-                      <FileUp className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <Input
-                        id="supporting-doc"
-                        type="file"
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            uploadedFilename: e.target.files?.[0]?.name ?? '',
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="notes-input">Notes</Label>
+                    <Label htmlFor="notes-input">Routing &amp; Billing Notes</Label>
                     <Textarea
                       id="notes-input"
                       name="notes"
@@ -398,19 +443,168 @@ export function App() {
 
               {step === 3 && (
                 <div className="space-y-5">
-                  <div className="grid gap-1.5 rounded-lg border border-border bg-secondary p-4 font-mono text-xs text-muted-foreground sm:grid-cols-2">
-                    <div>Company: <span className="text-foreground">{form.companyName || '—'}</span></div>
-                    <div>Contact Email: <span className="text-foreground">{form.contactEmail || '—'}</span></div>
-                    <div>Invoice Date: <span className="text-foreground">{form.invoiceDate || '—'}</span></div>
-                    <div>Vendor Tier: <span className="text-foreground">{form.vendorTier}</span></div>
-                    <div>Priority SLA: <span className="text-foreground">{form.prioritySla}</span></div>
-                    <div>Tax ID: <span className="text-foreground">{form.taxId || '—'}</span></div>
-                    <div>Document: <span className="text-foreground">{form.uploadedFilename || 'None'}</span></div>
-                    <div>Notes: <span className="text-foreground">{form.notes || '—'}</span></div>
+                  <div className="space-y-2">
+                    <Label htmlFor="supporting-doc">
+                      Supporting Vendor Document (PDF, JSON, CSV, or Image)
+                    </Label>
+                    <div
+                      data-testid="doc-upload-dropzone"
+                      onDragOver={(e) => {
+                        e.preventDefault()
+                        setDragActive(true)
+                      }}
+                      onDragLeave={() => setDragActive(false)}
+                      onDrop={handleDrop}
+                      className={`relative flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors ${
+                        dragActive
+                          ? 'border-[#0070F3] bg-[#EFF6FF]'
+                          : form.uploadedFilename
+                            ? 'border-emerald-300 bg-emerald-50/50'
+                            : 'border-border bg-secondary/60 hover:border-[#0070F3]/60 hover:bg-secondary'
+                      }`}
+                    >
+                      <input
+                        ref={fileInputRef}
+                        id="supporting-doc"
+                        data-testid={cfg.docUploadTestId}
+                        name="supporting_document"
+                        type="file"
+                        accept=".pdf,.json,.csv,.txt,.png,.jpg,.jpeg"
+                        aria-label="Supporting Vendor Document"
+                        onChange={(e) => applyUploadedFile(e.target.files?.[0])}
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card shadow-2xs">
+                        {form.uploadedFilename ? (
+                          <FileCheck2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+                        ) : (
+                          <FileUp className="h-5 w-5 text-[#0070F3]" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="space-y-0.5">
+                        <p className="text-sm font-medium text-foreground">
+                          {form.uploadedFilename
+                            ? 'Document attached — drop or click to replace'
+                            : 'Drag & drop your vendor document here, or click to browse'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Supports W-9, vendor sheet, invoice PDF, JSON, or CSV (or attach directly via WebPilot Extension)
+                        </p>
+                      </div>
+                    </div>
+
+                    {form.uploadedFilename && (
+                      <div
+                        data-testid="uploaded-doc-preview"
+                        className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <FileCheck2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-emerald-950">
+                              {form.uploadedFilename}
+                            </p>
+                            <p className="font-mono text-[11px] text-emerald-800">
+                              {formatBytes(form.uploadedFileSize)} · {form.uploadedFileType || 'document'}
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          className="shrink-0 text-emerald-900 hover:bg-emerald-100"
+                          onClick={() => {
+                            applyUploadedFile(null)
+                            if (fileInputRef.current) fileInputRef.current.value = ''
+                          }}
+                        >
+                          <Trash2 className="mr-1 h-3 w-3" aria-hidden="true" />
+                          Remove
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex justify-between pt-2">
                     <Button variant="outline" onClick={() => setStep(2)}>
+                      Back
+                    </Button>
+                    <Button data-testid={cfg.step3NextTestId} onClick={() => setStep(4)}>
+                      {cfg.step3NextLabel}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {step === 4 && (
+                <div className="space-y-5">
+                  <div className="space-y-3">
+                    <div className="rounded-lg border border-border bg-secondary p-4 text-xs">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="font-medium text-foreground">Organization &amp; Invoice</span>
+                        <button
+                          type="button"
+                          onClick={() => setStep(1)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0070F3] hover:underline"
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          Edit
+                        </button>
+                      </div>
+                      <div className="grid gap-1.5 font-mono text-muted-foreground sm:grid-cols-2">
+                        <div>Company: <span className="text-foreground">{form.companyName || '—'}</span></div>
+                        <div>Contact Email: <span className="text-foreground">{form.contactEmail || '—'}</span></div>
+                        <div>Invoice Date: <span className="text-foreground">{form.invoiceDate || '—'}</span></div>
+                        <div>Vendor Tier: <span className="text-foreground">{form.vendorTier}</span></div>
+                        <div>Priority SLA: <span className="text-foreground">{form.prioritySla}</span></div>
+                        <div>Tax ID: <span className="text-foreground">{form.taxId || '—'}</span></div>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-lg border border-border bg-secondary p-4 text-xs">
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <span className="font-medium text-foreground">Compliance &amp; Notes</span>
+                          <button
+                            type="button"
+                            onClick={() => setStep(2)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0070F3] hover:underline"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            Edit
+                          </button>
+                        </div>
+                        <p className="font-mono text-muted-foreground">
+                          <span className="text-foreground">{form.notes || 'No notes provided'}</span>
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg border border-border bg-secondary p-4 text-xs">
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <span className="font-medium text-foreground">Supporting Document</span>
+                          <button
+                            type="button"
+                            onClick={() => setStep(3)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0070F3] hover:underline"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            Edit
+                          </button>
+                        </div>
+                        <p className="font-mono text-muted-foreground">
+                          <span className="text-foreground">
+                            {form.uploadedFilename
+                              ? `${form.uploadedFilename} (${formatBytes(form.uploadedFileSize)})`
+                              : 'None attached'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-between pt-2">
+                    <Button variant="outline" onClick={() => setStep(3)}>
                       Back
                     </Button>
                     <Button data-testid={cfg.submitTestId} onClick={() => setSubmitted(true)}>

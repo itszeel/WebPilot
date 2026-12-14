@@ -34,7 +34,9 @@ async def map_form_fields(
     mapper = AutofillMapper(llm_factory, settings)
     warning: str | None = None
     try:
-        mapped, tokens_used = await mapper.map_fields(payload.fields, profile_data)
+        mapped, tokens_used = await mapper.map_fields(
+            payload.fields, profile_data, db=db, profile_id=profile.id
+        )
     except Exception as exc:  # noqa: BLE001 - Stage-2 LLM fallback must preserve Stage-1 fuzzy matches
         logger.warning("Stage-2 AI autofill unavailable, returning fuzzy matches: %s", exc)
         fuzzy_matched, unmapped = fuzzy_match_fields(

@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AutofillMapResponse, FormField, MappedField, ProfileDTO } from '@webpilot/shared'
-import { AlertTriangle, CheckCircle2, RefreshCw, ScanSearch, Sparkles } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileCheck2,
+  FileUp,
+  RefreshCw,
+  ScanSearch,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -14,6 +23,54 @@ interface InspectedFormPayload {
   modal_blocking?: boolean
   page_url: string
   page_title: string
+}
+
+interface StagedFileAttachment {
+  name: string
+  mime_type: string
+  content_base64: string
+  size: number
+  source: 'profile' | 'upload'
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return window.btoa(binary)
+}
+
+function buildDefaultProfileAttachment(profile: ProfileDTO | undefined): StagedFileAttachment | null {
+  if (!profile) return null
+  const contentText = JSON.stringify(
+    {
+      profile_name: profile.name,
+      source_type: profile.source_type,
+      ...profile.structured_data,
+    },
+    null,
+    2
+  )
+  const bytes = new TextEncoder().encode(contentText)
+  const baseName =
+    profile.raw_filename && profile.raw_filename.toLowerCase().endsWith('.json')
+      ? profile.raw_filename
+      : `${profile.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'profile'}.json`
+  return {
+    name: baseName,
+    mime_type: 'application/json',
+    content_base64: bytesToBase64(bytes),
+    size: bytes.length,
+    source: 'profile',
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  return `${(bytes / 1024).toFixed(1)} KB`
 }
 
 async function queryActiveTab(): Promise<chrome.tabs.Tab> {
@@ -52,12 +109,15 @@ export function SidePanelApp() {
   const [profiles, setProfiles] = useState<ProfileDTO[]>([])
   const [profileId, setProfileId] = useState<string>('')
   const [fields, setFields] = useState<MappedField[]>([])
+  const [fieldTypes, setFieldTypes] = useState<Record<string, string>>({})
+  const [fileAttachments, setFileAttachments] = useState<Record<string, StagedFileAttachment>>({})
   const [hasInspected, setHasInspected] = useState(false)
   const [modalBlocking, setModalBlocking] = useState(false)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [pageMeta, setPageMeta] = useState({ url: '', title: '' })
   const [stats, setStats] = useState({ fuzzy: 0, ai: 0, tokens: 0 })
   const [stepChanged, setStepChanged] = useState(false)
+  const [syncNotice, setSyncNotice] = useState<string | null>(null)
   const [injectionResults, setInjectionResults] = useState<
     Record<string, { ok: boolean; error?: string }>
   >({})
@@ -67,6 +127,16 @@ export function SidePanelApp() {
   const [busyAction, setBusyAction] = useState<'inspect' | 'inject' | null>(null)
 
   const hasChrome = typeof chrome !== 'undefined'
+  const hasInspectedRef = useRef(hasInspected)
+  const profileIdRef = useRef(profileId)
+  const busyRef = useRef(busyAction)
+  const pageUrlRef = useRef(pageMeta.url)
+  const inspectRef = useRef<
+    (
+      dismissModal?: boolean,
+      options?: { autoSynced?: boolean; overrideProfileId?: string }
+    ) => Promise<void>
+  >(async () => {})
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -100,84 +170,176 @@ export function SidePanelApp() {
     }
   }, [hasChrome])
 
+  const inspectAndMap = useCallback(
+    async (
+      dismissModal = false,
+      options?: { autoSynced?: boolean; overrideProfileId?: string }
+    ) => {
+      const activeProfileId = options?.overrideProfileId ?? profileIdRef.current
+      if (!activeProfileId) return
+      setBusyAction('inspect')
+      setError(null)
+      setWarningMsg(null)
+      setStatusMsg(null)
+      setSyncNotice(options?.autoSynced ? 'Synced new form step automatically.' : null)
+      setInjectionResults({})
+      setStepChanged(false)
+
+      try {
+        if (!hasChrome || !chrome.tabs) {
+          throw new Error('Open this Side Panel inside Chrome to inspect the active tab.')
+        }
+        const tab = await queryActiveTab()
+        const inspected = await inspectTabWithFallback(
+          tab,
+          dismissModal ? 'DISMISS_MODAL_AND_INSPECT' : 'INSPECT_FORM'
+        )
+        setHasInspected(true)
+        setModalBlocking(Boolean(inspected.modal_blocking))
+        setPageMeta({ url: inspected.page_url, title: inspected.page_title })
+
+        const typesById: Record<string, string> = {}
+        for (const f of inspected.fields) {
+          typesById[f.field_id] = f.input_type
+        }
+        setFieldTypes(typesById)
+
+        if (inspected.fields.length === 0) {
+          setFields([])
+          setSelected({})
+          setFileAttachments({})
+          setStats({ fuzzy: 0, ai: 0, tokens: 0 })
+          return
+        }
+
+        const res = await fetch(`${API_BASE}/api/autofill/map`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profile_id: Number(activeProfileId),
+            page_url: inspected.page_url,
+            page_title: inspected.page_title,
+            fields: inspected.fields,
+          }),
+        })
+        if (!res.ok) throw new Error(await res.text())
+
+        const mapped = (await res.json()) as AutofillMapResponse
+        const activeProfile = profiles.find((p) => String(p.id) === activeProfileId)
+        const defaultDoc = buildDefaultProfileAttachment(activeProfile)
+
+        const nextAttachments: Record<string, StagedFileAttachment> = {}
+        const hydratedFields = mapped.mapped_fields.map((f) => {
+          if (typesById[f.field_id] === 'file' && defaultDoc) {
+            nextAttachments[f.field_id] = defaultDoc
+            return { ...f, value: defaultDoc.name }
+          }
+          return f
+        })
+
+        setFileAttachments(nextAttachments)
+        setFields(hydratedFields)
+        setWarningMsg(mapped.warning ?? null)
+        setStats({
+          fuzzy: mapped.fuzzy_matched_count,
+          ai: mapped.ai_matched_count,
+          tokens: mapped.tokens_used,
+        })
+
+        const nextSel: Record<string, boolean> = {}
+        hydratedFields.forEach((f) => {
+          nextSel[f.field_id] =
+            typesById[f.field_id] === 'file'
+              ? Boolean(nextAttachments[f.field_id])
+              : Boolean(f.value)
+        })
+        setSelected(nextSel)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Form inspection failed.')
+      } finally {
+        setBusyAction(null)
+      }
+    },
+    [hasChrome, profiles]
+  )
+
+  useEffect(() => {
+    hasInspectedRef.current = hasInspected
+    profileIdRef.current = profileId
+    busyRef.current = busyAction
+    pageUrlRef.current = pageMeta.url
+    inspectRef.current = inspectAndMap
+  }, [hasInspected, profileId, busyAction, pageMeta.url, inspectAndMap])
+
   useEffect(() => {
     void loadProfiles()
-    if (!hasChrome || !chrome.runtime?.onMessage) return
-    const listener = (msg: { action?: string }) => {
+  }, [loadProfiles])
+
+  useEffect(() => {
+    if (!hasChrome) return
+    const onMessage = (msg: { action?: string }) => {
       if (msg?.action === 'STEP_FIELDS_CHANGED') {
-        setStepChanged(true)
+        if (hasInspectedRef.current && busyRef.current === null && profileIdRef.current) {
+          void inspectRef.current(false, { autoSynced: true })
+        } else {
+          setStepChanged(true)
+        }
       }
     }
-    chrome.runtime.onMessage.addListener(listener)
-    return () => chrome.runtime.onMessage.removeListener(listener)
-  }, [hasChrome, loadProfiles])
+    chrome.runtime?.onMessage?.addListener(onMessage)
+
+    const handleTabChange = async () => {
+      if (!hasInspectedRef.current || busyRef.current !== null) return
+      try {
+        const tab = await queryActiveTab()
+        if (!tab.url || !/^https?:/i.test(tab.url)) {
+          setHasInspected(false)
+          setFields([])
+          setSelected({})
+          setFileAttachments({})
+          setStatusMsg(null)
+          setSyncNotice(null)
+          setStepChanged(false)
+          return
+        }
+        if (tab.url !== pageUrlRef.current && profileIdRef.current) {
+          void inspectRef.current(false, { autoSynced: true })
+        }
+      } catch {
+        // Ignore transient tab-query errors while switching windows
+      }
+    }
+
+    const onActivated = () => {
+      void handleTabChange()
+    }
+    const onUpdated = (
+      _tabId: number,
+      changeInfo: { status?: string; url?: string },
+      tab: chrome.tabs.Tab
+    ) => {
+      if (tab.active && (changeInfo.status === 'complete' || changeInfo.url)) {
+        void handleTabChange()
+      }
+    }
+
+    chrome.tabs?.onActivated?.addListener(onActivated)
+    chrome.tabs?.onUpdated?.addListener(onUpdated)
+
+    return () => {
+      chrome.runtime?.onMessage?.removeListener(onMessage)
+      chrome.tabs?.onActivated?.removeListener(onActivated)
+      chrome.tabs?.onUpdated?.removeListener(onUpdated)
+    }
+  }, [hasChrome])
 
   const selectProfile = (nextId: string) => {
     setProfileId(nextId)
     if (hasChrome && chrome.storage?.local) {
       void chrome.storage.local.set({ selectedProfileId: nextId })
     }
-  }
-
-  const inspectAndMap = async (dismissModal = false) => {
-    if (!profileId) return
-    setBusyAction('inspect')
-    setError(null)
-    setWarningMsg(null)
-    setStatusMsg(null)
-    setInjectionResults({})
-    setStepChanged(false)
-
-    try {
-      if (!hasChrome || !chrome.tabs) {
-        throw new Error('Open this Side Panel inside Chrome to inspect the active tab.')
-      }
-      const tab = await queryActiveTab()
-      const inspected = await inspectTabWithFallback(
-        tab,
-        dismissModal ? 'DISMISS_MODAL_AND_INSPECT' : 'INSPECT_FORM'
-      )
-      setHasInspected(true)
-      setModalBlocking(Boolean(inspected.modal_blocking))
-      setPageMeta({ url: inspected.page_url, title: inspected.page_title })
-
-      if (inspected.fields.length === 0) {
-        setFields([])
-        setSelected({})
-        setStats({ fuzzy: 0, ai: 0, tokens: 0 })
-        return
-      }
-
-      const res = await fetch(`${API_BASE}/api/autofill/map`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          profile_id: Number(profileId),
-          page_url: inspected.page_url,
-          page_title: inspected.page_title,
-          fields: inspected.fields,
-        }),
-      })
-      if (!res.ok) throw new Error(await res.text())
-
-      const mapped = (await res.json()) as AutofillMapResponse
-      setFields(mapped.mapped_fields)
-      setWarningMsg(mapped.warning ?? null)
-      setStats({
-        fuzzy: mapped.fuzzy_matched_count,
-        ai: mapped.ai_matched_count,
-        tokens: mapped.tokens_used,
-      })
-
-      const nextSel: Record<string, boolean> = {}
-      mapped.mapped_fields.forEach((f) => {
-        nextSel[f.field_id] = Boolean(f.value)
-      })
-      setSelected(nextSel)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Form inspection failed.')
-    } finally {
-      setBusyAction(null)
+    if (hasInspected && busyAction === null && nextId) {
+      void inspectAndMap(false, { overrideProfileId: nextId })
     }
   }
 
@@ -193,8 +355,28 @@ export function SidePanelApp() {
       if (!tab.id) throw new Error('No active browser tab found.')
 
       const toInject = fields
-        .filter((f) => selected[f.field_id] && f.value !== '')
-        .map((f) => ({ field_id: f.field_id, value: f.value }))
+        .filter((f) => {
+          if (!selected[f.field_id]) return false
+          if (fieldTypes[f.field_id] === 'file') {
+            return Boolean(fileAttachments[f.field_id])
+          }
+          return f.value !== ''
+        })
+        .map((f) => {
+          if (fieldTypes[f.field_id] === 'file') {
+            const att = fileAttachments[f.field_id]
+            return {
+              field_id: f.field_id,
+              value: att.name,
+              file: {
+                name: att.name,
+                mime_type: att.mime_type,
+                content_base64: att.content_base64,
+              },
+            }
+          }
+          return { field_id: f.field_id, value: f.value }
+        })
 
       const resp = (await chrome.tabs.sendMessage(tab.id, {
         action: 'INJECT_VALUES',
@@ -237,15 +419,39 @@ export function SidePanelApp() {
     }
   }
 
-  const selectedCount = fields.filter((f) => selected[f.field_id] && f.value !== '').length
+  const selectedCount = fields.filter((f) => {
+    if (!selected[f.field_id]) return false
+    if (fieldTypes[f.field_id] === 'file') return Boolean(fileAttachments[f.field_id])
+    return f.value !== ''
+  }).length
   const activeStep = statusMsg ? 3 : hasInspected && fields.length > 0 ? 3 : hasInspected ? 2 : 1
 
   const toggleAll = (checked: boolean) => {
     const next: Record<string, boolean> = {}
     for (const f of fields) {
-      next[f.field_id] = checked && Boolean(f.value)
+      const hasVal =
+        fieldTypes[f.field_id] === 'file' ? Boolean(fileAttachments[f.field_id]) : Boolean(f.value)
+      next[f.field_id] = checked && hasVal
     }
     setSelected(next)
+  }
+
+  const handleLocalFilePick = async (fieldId: string, file: File | undefined) => {
+    if (!file) return
+    const buffer = await file.arrayBuffer()
+    const bytes = new Uint8Array(buffer)
+    const attachment: StagedFileAttachment = {
+      name: file.name,
+      mime_type: file.type || 'application/octet-stream',
+      content_base64: bytesToBase64(bytes),
+      size: file.size,
+      source: 'upload',
+    }
+    setFileAttachments((prev) => ({ ...prev, [fieldId]: attachment }))
+    setFields((prev) =>
+      prev.map((item) => (item.field_id === fieldId ? { ...item, value: file.name } : item))
+    )
+    setSelected((prev) => ({ ...prev, [fieldId]: true }))
   }
 
   return (
@@ -352,6 +558,12 @@ export function SidePanelApp() {
           </Alert>
         )}
 
+        {syncNotice && !statusMsg && (
+          <Alert className="border-[#BFDBFE] bg-[#EFF6FF] text-[#0761D1]">
+            <AlertDescription className="text-xs">{syncNotice}</AlertDescription>
+          </Alert>
+        )}
+
         {stepChanged && (
           <Alert className="border-[#BFDBFE] bg-[#EFF6FF] text-[#0761D1]">
             <AlertDescription className="flex items-center justify-between gap-2 text-xs">
@@ -376,22 +588,28 @@ export function SidePanelApp() {
             <ol className="mt-1.5 list-inside list-decimal space-y-1">
               <li>Pick a source profile above (Acme Vendor or Jane Doe).</li>
               <li>Open any form tab and click Inspect Active Form.</li>
-              <li>Review the matched fields (0-token local match first) and inject.</li>
+              <li>Review matched fields, step through the wizard (auto-syncs), and inject.</li>
             </ol>
           </div>
         )}
 
         {hasInspected && fields.length === 0 && !error && (
-          <div className="space-y-2.5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-            <p className="font-medium">
+          <div
+            className={`space-y-2.5 rounded-lg border p-4 text-xs ${
+              modalBlocking
+                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                : 'border-border bg-secondary text-muted-foreground'
+            }`}
+          >
+            <p className="font-medium text-foreground">
               {modalBlocking
                 ? 'Blocking modal detected on the page'
-                : 'No editable form fields found'}
+                : 'No editable fields on this step'}
             </p>
-            <p className="text-amber-800">
+            <p>
               {modalBlocking
                 ? 'A dialog overlay is hiding the form controls (e.g. ?broken=1 notice). Dismiss it automatically and inspect again.'
-                : 'Dismiss any popup notice on the page or advance to an active form step, then click Inspect Active Form again.'}
+                : 'You may be on a Review & Submit or confirmation view. Navigating to a form step will sync fields automatically.'}
             </p>
             {modalBlocking && (
               <Button
@@ -412,7 +630,7 @@ export function SidePanelApp() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-medium text-foreground tabular-nums">
-                  {fields.length} Fields
+                  {fields.length} Field{fields.length === 1 ? '' : 's'}
                 </span>
                 <button
                   type="button"
@@ -424,66 +642,128 @@ export function SidePanelApp() {
               </div>
               <span className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                 <Sparkles className="h-3 w-3 text-[#0070F3]" aria-hidden="true" />
-                {stats.fuzzy} local · {stats.tokens} tok
+                {stats.fuzzy} local
+                {stats.ai > 0 ? (stats.tokens === 0 ? ` · ${stats.ai} cached` : ` · ${stats.ai} AI`) : ''}
+                {' · '}
+                {stats.tokens} tok
               </span>
             </div>
 
-            {fields.map((field) => (
-              <div
-                key={field.field_id}
-                className="space-y-1.5 rounded-lg border border-border bg-card p-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      className="h-3.5 w-3.5 accent-[#171717]"
-                      checked={Boolean(selected[field.field_id])}
-                      onChange={(e) =>
-                        setSelected((prev) => ({ ...prev, [field.field_id]: e.target.checked }))
-                      }
-                    />
-                    <span className="truncate">{field.label}</span>
-                  </label>
-                  <Badge
-                    variant="outline"
-                    className={`shrink-0 font-mono text-[10px] tabular-nums ${
-                      field.method === 'fuzzy'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : field.method === 'ai'
+            {fields.map((field) => {
+              const isFile = fieldTypes[field.field_id] === 'file'
+              const attachment = fileAttachments[field.field_id]
+              return (
+                <div
+                  key={field.field_id}
+                  className="space-y-1.5 rounded-lg border border-border bg-card p-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 accent-[#171717]"
+                        checked={Boolean(selected[field.field_id])}
+                        onChange={(e) =>
+                          setSelected((prev) => ({ ...prev, [field.field_id]: e.target.checked }))
+                        }
+                      />
+                      <span className="truncate">{field.label}</span>
+                    </label>
+                    <Badge
+                      variant="outline"
+                      className={`shrink-0 font-mono text-[10px] tabular-nums ${
+                        isFile
                           ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#0070F3]'
-                          : 'border-border bg-secondary text-muted-foreground'
-                    }`}
-                  >
-                    {field.method === 'fuzzy'
-                      ? '0 tok'
-                      : field.method === 'ai'
-                        ? `AI ${field.confidence}`
-                        : 'Manual'}
-                  </Badge>
-                </div>
-                <Input
-                  aria-label={`Value for ${field.label}`}
-                  className="h-7 bg-background text-xs"
-                  value={field.value}
-                  placeholder="Enter or override value…"
-                  onChange={(e) => {
-                    const val = e.target.value
-                    setFields((prev) =>
-                      prev.map((item) =>
-                        item.field_id === field.field_id ? { ...item, value: val } : item
-                      )
-                    )
-                    setSelected((prev) => ({ ...prev, [field.field_id]: Boolean(val) }))
-                  }}
-                />
-                {injectionResults[field.field_id] && !injectionResults[field.field_id].ok && (
-                  <div className="text-[11px] text-red-600">
-                    {injectionResults[field.field_id].error || 'Injection failed'}
+                          : field.method === 'fuzzy'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : field.method === 'ai'
+                              ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#0070F3]'
+                              : 'border-border bg-secondary text-muted-foreground'
+                      }`}
+                    >
+                      {isFile
+                        ? attachment?.source === 'upload'
+                          ? 'Custom file'
+                          : 'Profile doc'
+                        : field.method === 'fuzzy'
+                          ? '0 tok'
+                          : field.method === 'ai'
+                            ? stats.tokens === 0
+                              ? 'Cached 0 tok'
+                              : `AI ${field.confidence}`
+                            : 'Manual'}
+                    </Badge>
                   </div>
-                )}
-              </div>
-            ))}
+
+                  {isFile ? (
+                    <div className="space-y-1.5 rounded-md border border-dashed border-border bg-secondary/70 p-2 text-xs">
+                      {attachment ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                            <span className="truncate font-medium text-foreground">
+                              {attachment.name}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                              ({formatBytes(attachment.size)})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${attachment.name}`}
+                            onClick={() => {
+                              setFileAttachments((prev) => {
+                                const copy = { ...prev }
+                                delete copy[field.field_id]
+                                return copy
+                              })
+                              setSelected((prev) => ({ ...prev, [field.field_id]: false }))
+                            }}
+                            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          No document staged yet.
+                        </p>
+                      )}
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent">
+                        <FileUp className="h-3 w-3" aria-hidden="true" />
+                        <span>{attachment ? 'Replace with local file…' : 'Choose local file…'}</span>
+                        <input
+                          type="file"
+                          className="sr-only"
+                          onChange={(e) => void handleLocalFilePick(field.field_id, e.target.files?.[0])}
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <Input
+                      aria-label={`Value for ${field.label}`}
+                      className="h-7 bg-background text-xs"
+                      value={field.value}
+                      placeholder="Enter or override value…"
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setFields((prev) =>
+                          prev.map((item) =>
+                            item.field_id === field.field_id ? { ...item, value: val } : item
+                          )
+                        )
+                        setSelected((prev) => ({ ...prev, [field.field_id]: Boolean(val) }))
+                      }}
+                    />
+                  )}
+                  {injectionResults[field.field_id] && !injectionResults[field.field_id].ok && (
+                    <div className="text-[11px] text-red-600">
+                      {injectionResults[field.field_id].error || 'Injection failed'}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </main>

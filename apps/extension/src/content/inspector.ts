@@ -1,7 +1,7 @@
 import type { FormField } from '@webpilot/shared'
 
 const FIELD_SELECTOR =
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="file"]):not([type="reset"]):not([type="image"]), textarea, select, [role="combobox"], [contenteditable="true"]'
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), textarea, select, [role="combobox"], [contenteditable="true"]'
 
 const elementMap = new Map<string, HTMLElement>()
 
@@ -15,7 +15,15 @@ function isVisible(el: HTMLElement): boolean {
   if (style.display === 'none' || style.visibility === 'hidden') return false
   if (el.matches(':disabled')) return false
   const rect = el.getBoundingClientRect()
-  return rect.width > 0 && rect.height > 0
+  if (rect.width > 0 && rect.height > 0) return true
+  if (el instanceof HTMLInputElement && el.type === 'file') {
+    const container = el.closest('[data-testid*="dropzone"], label, div')
+    if (container) {
+      const cRect = container.getBoundingClientRect()
+      return cRect.width > 0 && cRect.height > 0
+    }
+  }
+  return false
 }
 
 function isExtensionOverlayHost(el: HTMLElement): boolean {
@@ -157,21 +165,49 @@ export async function dismissBlockingModal(): Promise<boolean> {
   return false
 }
 
+function computeFormFingerprint(): string {
+  const parts: string[] = [window.location.href]
+  const heading = document.querySelector('main h1, main h2, form h1, form h2, h1, h2')
+  if (heading?.textContent?.trim()) {
+    parts.push(`h:${heading.textContent.trim().slice(0, 80)}`)
+  }
+  document.querySelectorAll<HTMLElement>(FIELD_SELECTOR).forEach((el) => {
+    if (!isVisible(el)) return
+    const type = el.getAttribute('type') || el.getAttribute('role') || el.tagName.toLowerCase()
+    const key =
+      el.getAttribute('data-testid') ||
+      el.getAttribute('name') ||
+      el.getAttribute('id') ||
+      el.getAttribute('aria-label') ||
+      ''
+    parts.push(`${el.tagName}:${type}:${key}`)
+  })
+  return parts.join('|')
+}
+
 export function observeStepChanges(onStepChanged: () => void): () => void {
   let timer: number | undefined
-  let lastCount = document.querySelectorAll(FIELD_SELECTOR).length
+  let lastFingerprint = computeFormFingerprint()
 
-  const observer = new MutationObserver(() => {
+  const scheduleCheck = () => {
     window.clearTimeout(timer)
     timer = window.setTimeout(() => {
-      const nextCount = document.querySelectorAll(FIELD_SELECTOR).length
-      if (nextCount !== lastCount) {
-        lastCount = nextCount
+      const nextFingerprint = computeFormFingerprint()
+      if (nextFingerprint !== lastFingerprint) {
+        lastFingerprint = nextFingerprint
         onStepChanged()
       }
-    }, 350)
-  })
+    }, 250)
+  }
 
-  observer.observe(document.body, { childList: true, subtree: true })
-  return () => observer.disconnect()
+  const observer = new MutationObserver(scheduleCheck)
+  observer.observe(document.body, { childList: true, subtree: true, attributes: false })
+  window.addEventListener('popstate', scheduleCheck)
+  window.addEventListener('hashchange', scheduleCheck)
+  return () => {
+    window.clearTimeout(timer)
+    observer.disconnect()
+    window.removeEventListener('popstate', scheduleCheck)
+    window.removeEventListener('hashchange', scheduleCheck)
+  }
 }
